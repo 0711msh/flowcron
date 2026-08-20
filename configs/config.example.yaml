@@ -1,0 +1,28 @@
+app:
+  name: flowcron
+  environment: development
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  read_header_timeout_seconds: 5
+  shutdown_timeout_seconds: 5
+
+mysql:
+  host: 127.0.0.1
+  port: 3306
+  username: root
+  password: your_mysql_password
+  database: flowcron
+  charset: utf8mb4
+  parse_time: true
+  location: Local
+
+  # 数据库连接池配置
+  max_open_connections: 20
+  max_idle_connections: 10
+  connection_max_lifetime_minutes: 30
+
+log:
+  level: debug
+  format: console

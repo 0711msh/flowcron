@@ -11,11 +11,52 @@ import (
 	"time"
 
 	"Flowcron/internal/api"
+	"Flowcron/internal/config"
+	"Flowcron/internal/database"
+	"Flowcron/internal/logger"
+
+	"go.uber.org/zap"
 )
 
 func main() {
+	config, err := config.Load()
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	logger, err := logger.New(config.Log)
+	if err != nil {
+		log.Fatalf("创建日志记录器失败: %v", err)
+	}
+	defer func() {
+		// Sync 会尽量将缓冲区中的日志刷到输出设备。
+		// 某些操作系统终端可能返回可忽略的 Sync 错误，
+		// 这里不把它当作程序运行失败。
+		_ = logger.Sync()
+	}()
+
+	db, err := database.OpenMysql(context.Background(), config.MySQL, logger)
+	if err != nil {
+		logger.Fatal("连接数据库失败", zap.Error(err))
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Fatal("获取数据库实例失败", zap.Error(err))
+	}
+	// main 返回前释放数据库连接池。
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			logger.Error(
+				"关闭 MySQL 连接池失败",
+				zap.Error(err),
+			)
+			return
+		}
+		logger.Info("MySQL 连接池已关闭")
+	}()
+
 	// 创建并配置 Gin 路由。
-	router := api.NewRouter()
+	router := api.NewRouter(logger, sqlDB)
 
 	// 创建标准 HTTP Server。
 	server := &http.Server{
