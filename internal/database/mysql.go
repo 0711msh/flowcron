@@ -16,7 +16,8 @@ func OpenMysql(ctx context.Context, cfg config.MySQLConfig, logger *zap.Logger) 
 	db, err := gorm.Open(
 		mysql.Open(cfg.DSN()),
 		&gorm.Config{
-			Logger: gormlogger.Default.LogMode(gormlogger.Warn),
+			Logger:         gormlogger.Default.LogMode(gormlogger.Warn),
+			TranslateError: true,
 		},
 	)
 

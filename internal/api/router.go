@@ -1,6 +1,7 @@
 package api
 
 import (
+	"Flowcron/internal/api/handler"
 	"Flowcron/internal/api/middleware"
 	"context"
 
@@ -15,7 +16,7 @@ type DatabasePinger interface {
 	PingContext(ctx context.Context) error
 }
 
-func NewRouter(logger *zap.Logger, dbPinger DatabasePinger) *gin.Engine {
+func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler) *gin.Engine {
 	router := gin.New()
 	router.Use(middleware.RequestLogger(logger))
 	router.Use(gin.Logger())
@@ -66,5 +67,14 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger) *gin.Engine {
 		})
 
 	})
+
+	apiV1 := router.Group("/api/v1")
+	if authHandler != nil {
+		authGroup := apiV1.Group("/auth")
+		{
+			authGroup.POST("/register", authHandler.Register)
+		}
+	}
+
 	return router
 }

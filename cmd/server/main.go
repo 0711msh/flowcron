@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"Flowcron/internal/api"
+	"Flowcron/internal/api/handler"
 	"Flowcron/internal/config"
 	"Flowcron/internal/database"
 	"Flowcron/internal/logger"
+	"Flowcron/internal/repository"
+	"Flowcron/internal/service"
 
 	"go.uber.org/zap"
 )
@@ -39,6 +42,9 @@ func main() {
 	if err != nil {
 		logger.Fatal("连接数据库失败", zap.Error(err))
 	}
+	if err := database.Migrate(db, logger); err != nil {
+		logger.Fatal("数据库迁移失败", zap.Error(err))
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		logger.Fatal("获取数据库实例失败", zap.Error(err))
@@ -55,8 +61,11 @@ func main() {
 		logger.Info("MySQL 连接池已关闭")
 	}()
 
+	userRepository := repository.NewUserRepository(db)
+	userService := service.NewUserService(userRepository)
+	authHandler := handler.NewAuthHandler(userService, logger)
 	// 创建并配置 Gin 路由。
-	router := api.NewRouter(logger, sqlDB)
+	router := api.NewRouter(logger, sqlDB, authHandler)
 
 	// 创建标准 HTTP Server。
 	server := &http.Server{
