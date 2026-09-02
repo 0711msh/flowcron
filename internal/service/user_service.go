@@ -20,17 +20,40 @@ import (
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_]{3,32}$`)
 
 type UserRepository interface {
-	ExistsByUsername(ctx context.Context, username string) (bool, error)
-	Create(ctx context.Context, user *model.User) error
+	ExistsByUsername(
+		ctx context.Context,
+		username string,
+	) (bool, error)
+
+	Create(
+		ctx context.Context,
+		user *model.User,
+	) error
+
+	FindByUsername(
+		ctx context.Context,
+		username string,
+	) (*model.User, error)
+
+	FindByID(
+		ctx context.Context,
+		userID uint64,
+	) (*model.User, error)
+}
+
+type TokenIssuer interface {
+	Generate(userID uint64, username string) (string, time.Time, error)
 }
 
 type UserService struct {
-	repository UserRepository
+	repository  UserRepository
+	tokenIssuer TokenIssuer
 }
 
-func NewUserService(repository UserRepository) *UserService {
+func NewUserService(repository UserRepository, tokenIssuer TokenIssuer) *UserService {
 	return &UserService{
-		repository: repository,
+		repository:  repository,
+		tokenIssuer: tokenIssuer,
 	}
 }
 
@@ -39,7 +62,25 @@ type RegisterInput struct {
 	Password string
 }
 
+type LoginInput struct {
+	Username string
+	Password string
+}
+
+type LoginOutput struct {
+	AccessToken string    `json:"access_token"`
+	TokenType   string    `json:"token_type"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
 type RegisterOutput struct {
+	ID        uint64    `json:"id"`
+	Username  string    `json:"username"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// 这个专门给：GET /profile这种查询用户资料的接口使用。
+type UserProfile struct {
 	ID        uint64    `json:"id"`
 	Username  string    `json:"username"`
 	CreatedAt time.Time `json:"created_at"`
@@ -94,4 +135,72 @@ func (s *UserService) Register(ctx context.Context, input RegisterInput) (*Regis
 		CreatedAt: user.CreatedAt,
 	}, nil
 
+}
+
+func (s *UserService) Login(ctx context.Context, input LoginInput) (*LoginOutput, error) {
+	username := strings.TrimSpace(input.Username)
+	if username == "" || input.Password == "" {
+		return nil, apperror.InvalidParams(
+			"用户名和密码不能为空",
+		)
+	}
+	user, err := s.repository.FindByUsername(ctx, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.InvalidCredentials()
+		}
+		return nil, apperror.Internal(
+			fmt.Errorf("查询登录用户失败: %w", err),
+		)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.Password)); err != nil {
+		return nil, apperror.InvalidCredentials()
+	}
+	if s.tokenIssuer == nil {
+		return nil, apperror.Internal(
+			errors.New("TokenIssuer 未配置"),
+		)
+	}
+	token, expiresAt, err := s.tokenIssuer.Generate(
+		user.ID,
+		user.Username,
+	)
+	if err != nil {
+		return nil, apperror.Internal(
+			fmt.Errorf("签发登录令牌失败: %w", err),
+		)
+	}
+	return &LoginOutput{
+		AccessToken: token,
+		TokenType:   "Bearer",
+		ExpiresAt:   expiresAt,
+	}, nil
+}
+
+func (s *UserService) GetProFile(
+	ctx context.Context,
+	userID uint64,
+) (*UserProfile, error) {
+
+	if userID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+
+	user, err := s.repository.FindByID(ctx, userID)
+	if err != nil {
+
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.UserNotFound()
+		}
+
+		return nil, apperror.Internal(
+			fmt.Errorf("查询用户资料失败: %w", err),
+		)
+	}
+
+	return &UserProfile{
+		ID:        user.ID,
+		Username:  user.Username,
+		CreatedAt: user.CreatedAt,
+	}, nil
 }

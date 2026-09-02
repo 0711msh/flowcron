@@ -33,3 +33,19 @@ func (r *UserRepository) Create(ctx context.Context, user *model.User) error {
 	}
 	return nil
 }
+
+func (r *UserRepository) FindByUsername(ctx context.Context, username string) (*model.User, error) {
+	var user model.User
+	if err := r.db.WithContext(ctx).Where("username=?", username).First(&user).Error; err != nil {
+		return nil, fmt.Errorf("根据用户名查询用户失败: %w", err)
+	}
+	return &user, nil
+}
+
+func (r *UserRepository) FindByID(ctx context.Context, userID uint64) (*model.User, error) {
+	var user model.User
+	if err := r.db.WithContext(ctx).First(&user, userID).Error; err != nil {
+		return nil, fmt.Errorf("根据 ID 查询用户失败: %w", err)
+	}
+	return &user, nil
+}

@@ -9,6 +9,12 @@ const (
 	CodeUsernameAlreadyExists = 20001
 	// CodeInternalError 表示服务内部错误。
 	CodeInternalError = 50000
+	// CodeInvalidCredentials 表示用户名或密码错误。
+	CodeInvalidCredentials = 20002
+	// CodeUnauthorized 表示没有合法登录身份。
+	CodeUnauthorized = 20003
+	// CodeUserNotFound 表示用户不存在。
+	CodeUserNotFound = 20004
 )
 
 type AppError struct {
@@ -58,5 +64,31 @@ func Internal(err error) *AppError {
 		Code:       CodeInternalError,
 		Message:    "服务内部错误",
 		Err:        err,
+	}
+}
+
+func InvalidCredentials() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusUnauthorized,
+		Code:       CodeInvalidCredentials,
+		Message:    "用户名或密码错误",
+	}
+}
+
+// Unauthorized 创建未认证错误。
+func Unauthorized() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusUnauthorized,
+		Code:       CodeUnauthorized,
+		Message:    "未登录或登录状态已失效",
+	}
+}
+
+// UserNotFound 创建用户不存在错误。
+func UserNotFound() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusNotFound,
+		Code:       CodeUserNotFound,
+		Message:    "用户不存在",
 	}
 }

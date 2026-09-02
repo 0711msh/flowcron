@@ -12,6 +12,8 @@ import (
 
 	"Flowcron/internal/api"
 	"Flowcron/internal/api/handler"
+	"Flowcron/internal/api/middleware"
+	"Flowcron/internal/auth"
 	"Flowcron/internal/config"
 	"Flowcron/internal/database"
 	"Flowcron/internal/logger"
@@ -61,11 +63,13 @@ func main() {
 		logger.Info("MySQL 连接池已关闭")
 	}()
 
+	tokenManager := auth.NewTokenManager(&config.JWT)
 	userRepository := repository.NewUserRepository(db)
-	userService := service.NewUserService(userRepository)
+	userService := service.NewUserService(userRepository, tokenManager)
 	authHandler := handler.NewAuthHandler(userService, logger)
 	// 创建并配置 Gin 路由。
-	router := api.NewRouter(logger, sqlDB, authHandler)
+	jwtAuthMiddleware := middleware.RequireAuth(tokenManager, logger)
+	router := api.NewRouter(logger, sqlDB, authHandler, jwtAuthMiddleware)
 
 	// 创建标准 HTTP Server。
 	server := &http.Server{

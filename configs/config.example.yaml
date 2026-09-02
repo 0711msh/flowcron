@@ -26,3 +26,9 @@ mysql:
 log:
   level: debug
   format: console
+
+jwt:
+  # 正式环境必须改成足够长的随机字符串。
+  secret: "flowcron-development-secret-change-me"
+  issuer: "flowcron"
+  expire_hours: 24

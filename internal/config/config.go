@@ -15,6 +15,7 @@ type Config struct {
 	Server ServerConfig `mapstructure:"server"`
 	MySQL  MySQLConfig  `mapstructure:"mysql"`
 	Log    LogConfig    `mapstructure:"log"`
+	JWT    JWTConfig    `mapstructure:"jwt"`
 }
 
 type AppConfig struct {
@@ -46,6 +47,17 @@ type MySQLConfig struct {
 type LogConfig struct {
 	Level  string `mapstructure:"level"`
 	Format string `mapstructure:"format"`
+}
+
+type JWTConfig struct {
+	Secret      string `mapstructure:"secret"`
+	Issuer      string `mapstructure:"issuer"`
+	ExpireHours int    `mapstructure:"expire_hours"`
+}
+
+// ExpireDuration 返回 Token 有效时长。
+func (c JWTConfig) ExpireDuration() time.Duration {
+	return time.Duration(c.ExpireHours) * time.Hour
 }
 
 func (c *ServerConfig) Address() string {
@@ -130,6 +142,12 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("mysql.connection_max_lifetime_minutes", 30)
 	v.SetDefault("log.level", "debug")
 	v.SetDefault("log.format", "console")
+	v.SetDefault(
+		"jwt.secret",
+		"flowcron-development-secret-change-me",
+	)
+	v.SetDefault("jwt.issuer", "flowcron")
+	v.SetDefault("jwt.expire_hours", 24)
 }
 
 // Validate 检查关键配置是否合法。
@@ -172,6 +190,15 @@ func (c *Config) Validate() error {
 	}
 	if c.MySQL.ConnectionMaxLifetimeMinutes <= 0 {
 		return fmt.Errorf("mysql.connection_max_lifetime_minutes 必须大于 0")
+	}
+	if len(c.JWT.Secret) < 32 {
+		return fmt.Errorf("jwt.secret 长度不能小于 32 字节")
+	}
+	if c.JWT.Issuer == "" {
+		return fmt.Errorf("jwt.issuer 不能为空")
+	}
+	if c.JWT.ExpireHours <= 0 {
+		return fmt.Errorf("jwt.expire_hours 必须大于 0")
 	}
 	return nil
 }

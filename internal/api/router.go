@@ -16,7 +16,7 @@ type DatabasePinger interface {
 	PingContext(ctx context.Context) error
 }
 
-func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler) *gin.Engine {
+func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler, authMiddleware gin.HandlerFunc) *gin.Engine {
 	router := gin.New()
 	router.Use(middleware.RequestLogger(logger))
 	router.Use(gin.Logger())
@@ -70,9 +70,19 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 
 	apiV1 := router.Group("/api/v1")
 	if authHandler != nil {
+		//公开接口
 		authGroup := apiV1.Group("/auth")
 		{
 			authGroup.POST("/register", authHandler.Register)
+			authGroup.POST("/login", authHandler.Login)
+		}
+		//保护接口 需要jwt
+		if authMiddleware != nil {
+			userGroup := apiV1.Group("/users")
+			userGroup.Use(authMiddleware) //这里使用鉴权中间件
+			{
+				userGroup.GET("/me", authHandler.Me)
+			}
 		}
 	}
 
