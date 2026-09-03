@@ -12,6 +12,7 @@ func Migrate(db *gorm.DB, logger *zap.Logger) error {
 	logger.Info("开始执行数据库迁移")
 	if err := db.AutoMigrate(
 		&model.User{},
+		&model.TaskDefinition{},
 	); err != nil {
 		return fmt.Errorf("迁移 users 表失败: %w", err)
 	}
