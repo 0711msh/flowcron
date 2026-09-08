@@ -126,6 +126,44 @@ func (h *TaskHandler) Get(c *gin.Context) {
 	response.Success(c, http.StatusOK, task)
 }
 
+func (h *TaskHandler) Enable(c *gin.Context) {
+	taskID, err := parseTaskID(c)
+	if err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	identity, ok := middleware.GetIdentity(c)
+	if !ok {
+		response.Error(c, h.logger, apperror.Unauthorized())
+		return
+	}
+	task, err := h.service.Enable(c.Request.Context(), taskID, identity.UserID)
+	if err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	response.Success(c, http.StatusOK, task)
+}
+
+func (h *TaskHandler) Disable(c *gin.Context) {
+	taskID, err := parseTaskID(c)
+	if err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	identity, ok := middleware.GetIdentity(c)
+	if !ok {
+		response.Error(c, h.logger, apperror.Unauthorized())
+		return
+	}
+	task, err := h.service.Disable(c.Request.Context(), taskID, identity.UserID)
+	if err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	response.Success(c, http.StatusOK, task)
+}
+
 func parseOptionalPositiveInt(
 	value string,
 	defaultValue int,
@@ -138,4 +176,12 @@ func parseOptionalPositiveInt(
 		return 0, strconv.ErrSyntax
 	}
 	return result, nil
+}
+
+func parseTaskID(c *gin.Context) (uint64, error) {
+	taskID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || taskID == 0 {
+		return 0, apperror.InvalidParams("任务 ID 不正确")
+	}
+	return taskID, nil
 }

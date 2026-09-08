@@ -14,7 +14,8 @@ const (
 	// CodeUnauthorized 表示没有合法登录身份。
 	CodeUnauthorized = 20003
 	// CodeUserNotFound 表示用户不存在。
-	CodeUserNotFound = 20004
+	CodeUserNotFound      = 20004
+	CodeTaskStateConflict = 30002
 
 	CodeTaskNotFound = 30001
 )
@@ -100,5 +101,14 @@ func TaskNotFound() *AppError {
 		HTTPStatus: http.StatusNotFound,
 		Code:       CodeTaskNotFound,
 		Message:    "任务不存在",
+	}
+}
+
+// TaskStateConflict 表示任务当前状态不允许执行目标操作。
+func TaskStateConflict(message string) *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusConflict,
+		Code:       CodeTaskStateConflict,
+		Message:    message,
 	}
 }

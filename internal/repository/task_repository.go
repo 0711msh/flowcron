@@ -4,6 +4,7 @@ import (
 	"Flowcron/internal/model"
 	"context"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -45,4 +46,19 @@ func (r *TaskRepository) FindByUserID(ctx context.Context, userID uint64, offset
 		return nil, 0, fmt.Errorf("查询任务定义失败: %w", err)
 	}
 	return tasks, total, nil
+}
+
+func (r *TaskRepository) UpdateStatus(ctx context.Context, userID uint64, taskID uint64, expectedStatus model.TaskDefinitionStatus, targetStatus model.TaskDefinitionStatus, nextRunTime *time.Time) (updated bool, err error) {
+	result := r.db.WithContext(ctx).Model(&model.TaskDefinition{}).Where("id = ? AND user_id = ? AND status = ?",
+		taskID,
+		userID,
+		expectedStatus).Updates(map[string]any{
+		"status":        targetStatus,
+		"next_run_time": nextRunTime,
+		"updated_at":    time.Now(), // 不用也行
+	})
+	if result.Error != nil {
+		return false, fmt.Errorf("更新失败:%w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }

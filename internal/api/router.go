@@ -90,6 +90,8 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 				taskGroup.POST("", taskHandler.Create)
 				taskGroup.GET("", taskHandler.List)
 				taskGroup.GET("/:id", taskHandler.Get)
+				taskGroup.POST("/:id/enable", taskHandler.Enable)
+				taskGroup.POST("/:id/disable", taskHandler.Disable)
 			}
 		}
 	}

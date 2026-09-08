@@ -39,6 +39,7 @@ type TaskRepository interface {
 	Create(ctx context.Context, task *model.TaskDefinition) error
 	FindByIDAndUserID(ctx context.Context, taskID uint64, userID uint64) (*model.TaskDefinition, error)
 	FindByUserID(ctx context.Context, userID uint64, offset int, limit int) ([]*model.TaskDefinition, int64, error)
+	UpdateStatus(ctx context.Context, userID uint64, taskID uint64, expectedStatus model.TaskDefinitionStatus, targetStatus model.TaskDefinitionStatus, nextRunTime *time.Time) (updated bool, err error)
 }
 
 type TaskService struct {
@@ -264,4 +265,138 @@ func validatePayload(taskType model.TaskType, raw json.RawMessage) error {
 		return apperror.InvalidParams("task_type 只支持 HTTP 或 BUILTIN")
 	}
 	return nil
+}
+
+func (s *TaskService) Enable(ctx context.Context, userID uint64, taskID uint64) (*model.TaskDefinition, error) {
+	if userID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+	if taskID == 0 {
+		return nil, apperror.InvalidParams("任务 ID 不正确")
+	}
+	task, err := s.repository.FindByIDAndUserID(ctx, taskID, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.TaskNotFound()
+		}
+		return nil, apperror.Internal(
+			fmt.Errorf("查询待启用任务失败: %w", err),
+		)
+	}
+	if task.Status == model.TaskDefinitionStatusEnabled {
+		return nil, apperror.TaskStateConflict("任务已经启用")
+	}
+	if task.Status != model.TaskDefinitionStatusDisabled {
+		return nil, apperror.TaskStateConflict(
+			"任务当前状态不允许启用",
+		)
+	}
+	nextRuntime, err := s.calculateNextRunTime(task, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	updated, err := s.repository.UpdateStatus(ctx, userID, taskID, model.TaskDefinitionStatusDisabled, model.TaskDefinitionStatusEnabled, nextRuntime)
+	if err != nil {
+		return nil, apperror.Internal(fmt.Errorf("启用任务失败: %w", err))
+	}
+	if !updated {
+		return nil, apperror.TaskStateConflict("任务状态已被其他操作修改，请刷新后重试")
+	}
+	task.Status = model.TaskDefinitionStatusEnabled
+	task.NextRunTime = nextRuntime
+	task.UpdatedAt = time.Now()
+	return task, nil
+
+}
+func (s *TaskService) Disable(
+	ctx context.Context,
+	userID uint64,
+	taskID uint64,
+) (*model.TaskDefinition, error) {
+	if userID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+	if taskID == 0 {
+		return nil, apperror.InvalidParams("任务 ID 不正确")
+	}
+	task, err := s.repository.FindByIDAndUserID(
+		ctx,
+		taskID,
+		userID,
+	)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.TaskNotFound()
+		}
+		return nil, apperror.Internal(
+			fmt.Errorf("查询待禁用任务失败: %w", err),
+		)
+	}
+	if task.Status == model.TaskDefinitionStatusDisabled {
+		return nil, apperror.TaskStateConflict("任务已经禁用")
+	}
+	if task.Status != model.TaskDefinitionStatusEnabled {
+		return nil, apperror.TaskStateConflict(
+			"任务当前状态不允许禁用",
+		)
+	}
+	updated, err := s.repository.UpdateStatus(
+		ctx,
+		userID,
+		taskID,
+		model.TaskDefinitionStatusEnabled,
+		model.TaskDefinitionStatusDisabled,
+		nil,
+	)
+	if err != nil {
+		return nil, apperror.Internal(
+			fmt.Errorf("禁用任务失败: %w", err),
+		)
+	}
+	if !updated {
+		return nil, apperror.TaskStateConflict(
+			"任务状态已经发生变化，请刷新后重试",
+		)
+	}
+	task.Status = model.TaskDefinitionStatusDisabled
+	task.NextRunTime = nil
+	task.UpdatedAt = time.Now()
+	return task, nil
+}
+func (s *TaskService) calculateNextRunTime(task *model.TaskDefinition, now time.Time) (*time.Time, error) {
+	switch task.ScheduleType {
+	case model.ScheduleTypeCron:
+		schedule, err := s.cronParser.Parse(task.CronExpr)
+		if err != nil {
+			// 正常情况下，任务创建时已经校验过 Cron 表达式。
+			// 这里再次处理错误，避免历史脏数据导致异常。
+			return &time.Time{}, apperror.TaskStateConflict(
+				"任务的 Cron 表达式无效，无法启用",
+			)
+		}
+		nextRunTime := schedule.Next(now)
+		if nextRunTime.IsZero() {
+			return &time.Time{}, apperror.TaskStateConflict(
+				"无法计算任务的下一次运行时间",
+			)
+		}
+		return &nextRunTime, nil
+	case model.ScheduleTypeOnce:
+		if task.ExecuteTime == nil {
+			return &time.Time{}, apperror.TaskStateConflict(
+				"一次性任务缺少执行时间，无法启用",
+			)
+		}
+		if !task.ExecuteTime.After(now) {
+			return &time.Time{}, apperror.TaskStateConflict(
+				"一次性任务的执行时间已经过去，请修改执行时间后再启用",
+			)
+		}
+		return task.ExecuteTime, nil
+	default:
+		return &time.Time{}, apperror.TaskStateConflict(
+			"任务调度类型无效，无法启用",
+		)
+	}
+
 }
