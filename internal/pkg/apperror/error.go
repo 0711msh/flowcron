@@ -15,6 +15,8 @@ const (
 	CodeUnauthorized = 20003
 	// CodeUserNotFound 表示用户不存在。
 	CodeUserNotFound = 20004
+
+	CodeTaskNotFound = 30001
 )
 
 type AppError struct {
@@ -90,5 +92,13 @@ func UserNotFound() *AppError {
 		HTTPStatus: http.StatusNotFound,
 		Code:       CodeUserNotFound,
 		Message:    "用户不存在",
+	}
+}
+
+func TaskNotFound() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusNotFound,
+		Code:       CodeTaskNotFound,
+		Message:    "任务不存在",
 	}
 }

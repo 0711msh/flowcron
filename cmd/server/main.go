@@ -67,9 +67,13 @@ func main() {
 	userRepository := repository.NewUserRepository(db)
 	userService := service.NewUserService(userRepository, tokenManager)
 	authHandler := handler.NewAuthHandler(userService, logger)
+
+	taskRepository := repository.NewTaskRepository(db)
+	taskService := service.NewTaskService(taskRepository)
+	taskHandler := handler.NewTaskHandler(taskService, logger)
 	// 创建并配置 Gin 路由。
 	jwtAuthMiddleware := middleware.RequireAuth(tokenManager, logger)
-	router := api.NewRouter(logger, sqlDB, authHandler, jwtAuthMiddleware)
+	router := api.NewRouter(logger, sqlDB, authHandler, jwtAuthMiddleware, taskHandler)
 
 	// 创建标准 HTTP Server。
 	server := &http.Server{
