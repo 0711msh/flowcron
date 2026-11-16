@@ -47,7 +47,7 @@ func (m *TokenManager) Generate(userID uint64, username string) (string, time.Ti
 			Issuer:    m.issuer,
 		},
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 
 	tokenString, err := token.SignedString(m.secret)
 	if err != nil {

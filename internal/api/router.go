@@ -16,7 +16,7 @@ type DatabasePinger interface {
 	PingContext(ctx context.Context) error
 }
 
-func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler, authMiddleware gin.HandlerFunc, taskHandler *handler.TaskHandler) *gin.Engine {
+func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler, authMiddleware gin.HandlerFunc, taskHandler *handler.TaskHandler, workerHandler *handler.WorkerHandler, workflowHandler *handler.WorkflowHandler) *gin.Engine {
 	router := gin.New()
 	router.Use(middleware.RequestLogger(logger))
 	router.Use(gin.Logger())
@@ -76,6 +76,25 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 			authGroup.POST("/register", authHandler.Register)
 			authGroup.POST("/login", authHandler.Login)
 		}
+		internalV1 := router.Group("/internal/v1")
+		if workerHandler != nil {
+			internalV1.POST("/workers/register", workerHandler.Register)
+			internalV1.POST(
+				"/workers/heartbeat",
+				workerHandler.Heartbeat,
+			)
+			internalV1.POST("/workers/acquire", workerHandler.Acquire)
+			//worker结束上报字段 成功和失败都用这个 只不过请求结构不同
+			internalV1.POST(
+				"/workers/attempts/:id/report",
+				workerHandler.Report,
+			)
+			internalV1.POST(
+				"/workers/attempts/:id/heartbeat",
+				workerHandler.RenewAttempt,
+			)
+
+		}
 		//保护接口 需要jwt
 		if authMiddleware != nil {
 			userGroup := apiV1.Group("/users")
@@ -87,11 +106,36 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 			taskGroup.Use(authMiddleware)
 			{
 				taskGroup.POST("", taskHandler.Create)
-				taskGroup.POST("", taskHandler.Create)
 				taskGroup.GET("", taskHandler.List)
 				taskGroup.GET("/:id", taskHandler.Get)
 				taskGroup.POST("/:id/enable", taskHandler.Enable)
 				taskGroup.POST("/:id/disable", taskHandler.Disable)
+				taskGroup.POST("/:id/run", taskHandler.Run)
+			}
+			instanceGroup := apiV1.Group("/task-instances")
+			instanceGroup.Use(authMiddleware)
+			{
+				instanceGroup.GET("", taskHandler.ListInstances)
+				instanceGroup.GET("/:id", taskHandler.GetInstance)
+				instanceGroup.POST("/:id/cancel", taskHandler.CancelInstance)
+				instanceGroup.GET(
+					"/:id/attempts",
+					taskHandler.ListInstanceAttempts,
+				)
+			}
+			workflowGroup := apiV1.Group("/workflows")
+			workflowGroup.Use(authMiddleware)
+			{
+				workflowGroup.POST("", workflowHandler.CreateDefinition)
+				workflowGroup.GET("", workflowHandler.ListDefinitions)
+				workflowGroup.GET("/:workflow_id", workflowHandler.GetDefinition)
+				workflowGroup.POST("/:workflow_id/versions", workflowHandler.CreateVersion)
+				workflowGroup.GET("/:workflow_id/versions", workflowHandler.ListVersions)
+				workflowGroup.GET("/:workflow_id/versions/:version_id", workflowHandler.GetVersionGraph)
+				workflowGroup.POST("/:workflow_id/versions/:version_id/publish", workflowHandler.PublishVersion)
+				workflowGroup.POST("/:workflow_id/versions/:version_id/run", workflowHandler.RunVersion)
+				workflowGroup.PUT("/:workflow_id/versions/:version_id/draft", workflowHandler.SaveDraftVersion)
+
 			}
 		}
 	}

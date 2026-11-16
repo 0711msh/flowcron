@@ -85,6 +85,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	result, error := h.userService.Login(c, service.LoginInput{Username: request.Username, Password: request.Password})
 	if error != nil {
 		response.Error(c, h.logger, error)
+		return
 	}
 	response.Success(c, http.StatusOK, result)
 }

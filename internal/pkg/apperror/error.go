@@ -14,8 +14,11 @@ const (
 	// CodeUnauthorized 表示没有合法登录身份。
 	CodeUnauthorized = 20003
 	// CodeUserNotFound 表示用户不存在。
-	CodeUserNotFound      = 20004
-	CodeTaskStateConflict = 30002
+	CodeUserNotFound               = 20004
+	CodeTaskStateConflict          = 30002
+	CodeTaskInstanceNotFound       = 30003
+	CodeWorkflowDefinitionNotFound = 30004
+	CodeWorkflowVersionNotFound    = 30005
 
 	CodeTaskNotFound = 30001
 )
@@ -110,5 +113,31 @@ func TaskStateConflict(message string) *AppError {
 		HTTPStatus: http.StatusConflict,
 		Code:       CodeTaskStateConflict,
 		Message:    message,
+	}
+}
+
+func TaskInstanceNotFound() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusNotFound,
+		Code:       CodeTaskInstanceNotFound,
+		Message:    "任务实例不存在",
+	}
+}
+
+// WorkflowDefinitionNotFound 表示工作流定义不存在或不属于当前用户。
+func WorkflowDefinitionNotFound() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusNotFound,
+		Code:       CodeWorkflowDefinitionNotFound,
+		Message:    "工作流定义不存在",
+	}
+}
+
+// WorkflowVersionNotFound 表示工作流版本不存在或不属于指定的工作流定义。
+func WorkflowVersionNotFound() *AppError {
+	return &AppError{
+		HTTPStatus: http.StatusNotFound,
+		Code:       CodeWorkflowVersionNotFound,
+		Message:    "工作流版本不存在",
 	}
 }

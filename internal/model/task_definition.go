@@ -41,14 +41,14 @@ type TaskDefinition struct {
 
 	Name string `gorm:"type:varchar(128);not null" json:"name"`
 
-	Description string `gorm:"type:varchar(512);not null;default:''" json:"description"`
+	Description string `gorm:"type:varchar(512);not null" json:"description"`
 
 	TaskType TaskType `gorm:"type:varchar(16);not null" json:"task_type"`
 
 	ScheduleType ScheduleType `gorm:"type:varchar(16);not null" json:"schedule_type"`
 
 	// CronExpr 仅在 ScheduleType 为 CRON 时使用。
-	CronExpr string `gorm:"type:varchar(128);not null;default:''" json:"cron_expr"`
+	CronExpr string `gorm:"type:varchar(128);not null" json:"cron_expr"`
 
 	// ExecuteTime 仅在 ScheduleType 为 ONCE 时使用。
 	ExecuteTime *time.Time `json:"execute_time"`

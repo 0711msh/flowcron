@@ -11,11 +11,13 @@ import (
 )
 
 type Config struct {
-	App    AppConfig    `mapstructure:"app"`
-	Server ServerConfig `mapstructure:"server"`
-	MySQL  MySQLConfig  `mapstructure:"mysql"`
-	Log    LogConfig    `mapstructure:"log"`
-	JWT    JWTConfig    `mapstructure:"jwt"`
+	App       AppConfig       `mapstructure:"app"`
+	Server    ServerConfig    `mapstructure:"server"`
+	MySQL     MySQLConfig     `mapstructure:"mysql"`
+	Redis     RedisConfig     `mapstructure:"redis"`
+	Log       LogConfig       `mapstructure:"log"`
+	JWT       JWTConfig       `mapstructure:"jwt"`
+	Scheduler SchedulerConfig `mapstructure:"scheduler"`
 }
 
 type AppConfig struct {
@@ -44,6 +46,12 @@ type MySQLConfig struct {
 	ConnectionMaxLifetimeMinutes int    `mapstructure:"connection_max_lifetime_minutes"`
 }
 
+type RedisConfig struct {
+	Addr     string `mapstructure:"addr"`
+	Password string `mapstructure:"password"`
+	DB       int    `mapstructure:"db"`
+}
+
 type LogConfig struct {
 	Level  string `mapstructure:"level"`
 	Format string `mapstructure:"format"`
@@ -53,6 +61,13 @@ type JWTConfig struct {
 	Secret      string `mapstructure:"secret"`
 	Issuer      string `mapstructure:"issuer"`
 	ExpireHours int    `mapstructure:"expire_hours"`
+}
+
+type SchedulerConfig struct {
+	Enabled                 bool `mapstructure:"enabled"`
+	IntervalSeconds         int  `mapstructure:"interval_seconds"`
+	BatchSize               int  `mapstructure:"batch_size"`
+	HeartbeatTimeoutSeconds int  `mapstructure:"heartbeat_timeout_seconds"`
 }
 
 // ExpireDuration 返回 Token 有效时长。
@@ -102,6 +117,7 @@ func Load() (*Config, error) {
 
 func LoadFromFile(configFile string) (*Config, error) {
 	v := viper.New()
+	setDefaults(v)
 	v.SetConfigFile(configFile)
 	v.SetConfigType("yaml")
 	//环境变量设置
@@ -140,6 +156,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("mysql.max_open_connections", 20)
 	v.SetDefault("mysql.max_idle_connections", 10)
 	v.SetDefault("mysql.connection_max_lifetime_minutes", 30)
+	v.SetDefault("redis.addr", "127.0.0.1:6379")
+	v.SetDefault("redis.password", "")
+	v.SetDefault("redis.db", 0)
 	v.SetDefault("log.level", "debug")
 	v.SetDefault("log.format", "console")
 	v.SetDefault(
@@ -148,6 +167,10 @@ func setDefaults(v *viper.Viper) {
 	)
 	v.SetDefault("jwt.issuer", "flowcron")
 	v.SetDefault("jwt.expire_hours", 24)
+	v.SetDefault("scheduler.enabled", true)
+	v.SetDefault("scheduler.interval_seconds", 2)
+	v.SetDefault("scheduler.batch_size", 50)
+	v.SetDefault("scheduler.heartbeat_timeout_seconds", 30)
 }
 
 // Validate 检查关键配置是否合法。
@@ -191,6 +214,12 @@ func (c *Config) Validate() error {
 	if c.MySQL.ConnectionMaxLifetimeMinutes <= 0 {
 		return fmt.Errorf("mysql.connection_max_lifetime_minutes 必须大于 0")
 	}
+	if strings.TrimSpace(c.Redis.Addr) == "" {
+		return fmt.Errorf("redis.addr 不能为空")
+	}
+	if c.Redis.DB < 0 {
+		return fmt.Errorf("redis.db 不能小于 0")
+	}
 	if len(c.JWT.Secret) < 32 {
 		return fmt.Errorf("jwt.secret 长度不能小于 32 字节")
 	}
@@ -200,5 +229,35 @@ func (c *Config) Validate() error {
 	if c.JWT.ExpireHours <= 0 {
 		return fmt.Errorf("jwt.expire_hours 必须大于 0")
 	}
+	if c.Scheduler.IntervalSeconds <= 0 {
+		return fmt.Errorf(
+			"scheduler.interval_seconds 必须大于 0",
+		)
+	}
+
+	if c.Scheduler.BatchSize <= 0 ||
+		c.Scheduler.BatchSize > 1000 {
+		return fmt.Errorf(
+			"scheduler.batch_size 必须在 1 到 1000 之间",
+		)
+	}
+	if c.Scheduler.HeartbeatTimeoutSeconds <= 0 {
+		return fmt.Errorf(
+			"scheduler.heartbeat_timeout_seconds 必须大于 0",
+		)
+	}
 	return nil
+
+}
+
+// interval part-------------------------------------------------------------------------------------
+func (c SchedulerConfig) Interval() time.Duration {
+	return time.Duration(c.IntervalSeconds) * time.Second
+}
+
+// 这一块暂时和scheduler公用后台控制
+func (c SchedulerConfig) HeartbeatTimeout() time.Duration {
+	return time.Duration(
+		c.HeartbeatTimeoutSeconds,
+	) * time.Second
 }

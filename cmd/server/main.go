@@ -14,11 +14,15 @@ import (
 	"Flowcron/internal/api/handler"
 	"Flowcron/internal/api/middleware"
 	"Flowcron/internal/auth"
+	"Flowcron/internal/cache"
 	"Flowcron/internal/config"
 	"Flowcron/internal/database"
 	"Flowcron/internal/logger"
+	"Flowcron/internal/reaper"
 	"Flowcron/internal/repository"
+	"Flowcron/internal/scheduler"
 	"Flowcron/internal/service"
+	"Flowcron/internal/worker"
 
 	"go.uber.org/zap"
 )
@@ -44,6 +48,22 @@ func main() {
 	if err != nil {
 		logger.Fatal("连接数据库失败", zap.Error(err))
 	}
+	redisCtx, cancelRedisPing := context.WithTimeout(context.Background(), 3*time.Second)
+	redisClient, err := database.OpenRedis(redisCtx, config.Redis, logger)
+	cancelRedisPing()
+	if err != nil {
+		if sqlDB, dbErr := db.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		logger.Fatal("连接 Redis 失败", zap.Error(err))
+	}
+	defer func() {
+		if err := redisClient.Close(); err != nil {
+			logger.Error("关闭 Redis 客户端失败", zap.Error(err))
+			return
+		}
+		logger.Info("Redis 客户端已关闭")
+	}()
 	if err := database.Migrate(db, logger); err != nil {
 		logger.Fatal("数据库迁移失败", zap.Error(err))
 	}
@@ -62,24 +82,66 @@ func main() {
 		}
 		logger.Info("MySQL 连接池已关闭")
 	}()
-
+	//实例化=======================================================================================
 	tokenManager := auth.NewTokenManager(&config.JWT)
 	userRepository := repository.NewUserRepository(db)
 	userService := service.NewUserService(userRepository, tokenManager)
 	authHandler := handler.NewAuthHandler(userService, logger)
-
+	workRepository := repository.NewWorkRepository(db)
+	workerPresenceStore := cache.NewWorkerPresenceStore(redisClient)
+	workService := service.NewWorkerService(
+		workRepository,
+		config.Scheduler.HeartbeatTimeout(),
+		workerPresenceStore,
+		logger,
+	)
+	workHandler := handler.NewWorkerHandler(workService, logger)
 	taskRepository := repository.NewTaskRepository(db)
-	taskService := service.NewTaskService(taskRepository)
+	taskInstanceRepository := repository.NewTaskInstanceRepository(db)
+	taskAttemptRepository :=
+		repository.NewTaskAttemptRepository(db)
+
+	schedulerRepository := scheduler.NewRepository(db)
+
+	taskScheduler := scheduler.New(
+		schedulerRepository,
+		logger,
+		config.Scheduler.Interval(),
+		config.Scheduler.BatchSize,
+	)
+
+	taskService := service.NewTaskService(
+		taskRepository,
+		taskInstanceRepository,
+		taskAttemptRepository,
+	)
+	workerMonitor := worker.NewMonitor(
+		workService,
+		logger,
+		config.Scheduler.Interval(),
+		config.Scheduler.HeartbeatTimeout(),
+	)
+	workflowVersionRepository := repository.NewWorkflowVersionRepository(db)
+	workflowDefinitionRepository := repository.NewWorkflowDefinitionRepository(db)
+	workflowNodeRepository := repository.NewNodeRepository(db)
+	workflowEdgeRepository := repository.NewEdgeRepository(db)
+	workflowRunRepository := repository.NewWorkflowRunRepository(db)
+
+	workflowVersionService := service.NewWorkflowVersionService(workflowVersionRepository, workflowDefinitionRepository, workflowNodeRepository, workflowEdgeRepository, workflowRunRepository)
+	workflowDefinitionService := service.NewWorkflowDefinitionService(workflowDefinitionRepository)
+	workflowHandler := handler.NewWorkflowHandler(workflowDefinitionService, workflowVersionService, logger)
+	//租约检查reaper
+	reaper := reaper.NewReaper(taskAttemptRepository, logger)
 	taskHandler := handler.NewTaskHandler(taskService, logger)
 	// 创建并配置 Gin 路由。
 	jwtAuthMiddleware := middleware.RequireAuth(tokenManager, logger)
-	router := api.NewRouter(logger, sqlDB, authHandler, jwtAuthMiddleware, taskHandler)
-
+	router := api.NewRouter(logger, sqlDB, authHandler, jwtAuthMiddleware, taskHandler, workHandler, workflowHandler)
+	//=====================================================================================================================
 	// 创建标准 HTTP Server。
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              config.Server.Address(),
 		Handler:           router,
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: config.Server.ReadHeaderTimeout(),
 	}
 
 	// 用于接收 HTTP Server 启动或运行过程中产生的错误。
@@ -107,24 +169,76 @@ func main() {
 	)
 	defer stop()
 
+	schedulerDone := make(chan struct{})
+	workerMonitorDone := make(chan struct{})
+	reaperDone := make(chan struct{})
+
+	if config.Scheduler.Enabled {
+		go func() {
+			defer close(schedulerDone)
+			taskScheduler.Run(stopCtx)
+		}()
+
+		go func() {
+			defer close(workerMonitorDone)
+			workerMonitor.Run(stopCtx)
+		}()
+
+	} else {
+		close(schedulerDone)
+		close(workerMonitorDone)
+		logger.Info("Scheduler 已禁用")
+	}
+
+	// Reaper 负责租约过期恢复，即使 Scheduler 被禁用也必须运行。
+	go func() {
+		defer close(reaperDone)
+		if err := reaper.Run(stopCtx); err != nil && stopCtx.Err() == nil {
+			logger.Error("Reaper 运行失败", zap.Error(err))
+		}
+	}()
+
 	select {
 	case err := <-serverErrCh:
-		log.Fatalf("HTTP Server 运行失败：%v", err)
+		logger.Error("HTTP Server 运行失败", zap.Error(err))
 
 	case <-stopCtx.Done():
-		log.Println("收到退出信号，正在关闭 FlowCron Server...")
+		logger.Info("收到退出信号，正在关闭 FlowCron Server...")
 	}
+
+	stop()
 
 	// 最多给正在执行的 HTTP 请求 5 秒钟完成。
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
-		5*time.Second,
+		config.Server.ShutdownTimeout(),
 	)
 	defer cancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Printf("FlowCron Server 关闭失败：%v", err)
-		return
+
+	}
+	select {
+	case <-schedulerDone:
+		logger.Info("Scheduler 已完成关闭")
+
+	case <-shutdownCtx.Done():
+		logger.Warn("等待 Scheduler 关闭超时")
+	}
+
+	select {
+	case <-workerMonitorDone:
+		logger.Info("Worker 离线监控已完成关闭")
+	case <-shutdownCtx.Done():
+		logger.Warn("等待 Worker 离线监控关闭超时")
+	}
+
+	select {
+	case <-reaperDone:
+		logger.Info("Reaper 已完成关闭")
+	case <-shutdownCtx.Done():
+		logger.Warn("等待 Reaper 关闭超时")
 	}
 
 	log.Println("FlowCron Server 已安全关闭")

@@ -28,11 +28,29 @@ type ListTaskInput struct {
 	PageSize int
 }
 
+type RunTaskInput struct {
+	UserID uint64
+	TaskID uint64
+}
+
 type ListTasksOutput struct {
 	Items    []*model.TaskDefinition `json:"items"`
 	Page     int                     `json:"page"`
 	PageSize int                     `json:"page_size"`
 	Total    int64                   `json:"total"`
+}
+
+type ListTaskInstancesInput struct {
+	UserID   uint64
+	Page     int
+	PageSize int
+}
+
+type ListTaskInstancesOutput struct {
+	Items    []*model.TaskInstance `json:"items"`
+	Page     int                   `json:"page"`
+	PageSize int                   `json:"page_size"`
+	Total    int64                 `json:"total"`
 }
 
 type TaskRepository interface {
@@ -42,16 +60,40 @@ type TaskRepository interface {
 	UpdateStatus(ctx context.Context, userID uint64, taskID uint64, expectedStatus model.TaskDefinitionStatus, targetStatus model.TaskDefinitionStatus, nextRunTime *time.Time) (updated bool, err error)
 }
 
-type TaskService struct {
-	repository TaskRepository
-	cronParser cron.Parser
+type TaskInstanceRepository interface {
+	Create(ctx context.Context, instance *model.TaskInstance) error
+	CancelPending(ctx context.Context, instanceID uint64, userID uint64, finishedAt time.Time) (bool, error)
+	FindByUserID(ctx context.Context, userID uint64, offset int, limit int) ([]*model.TaskInstance, int64, error)
+	FindByIDAndUserID(ctx context.Context, instanceID uint64, userID uint64) (*model.TaskInstance, error)
+	CancelRunning(ctx context.Context, instanceID uint64, userID uint64, now time.Time) (bool, error)
 }
 
-func NewTaskService(repository TaskRepository) *TaskService {
+type TaskAttemptRepository interface {
+	FindByInstanceID(
+		ctx context.Context,
+		instanceID uint64,
+	) ([]*model.TaskAttempt, error)
+}
+
+type TaskService struct {
+	repository         TaskRepository
+	instanceRepository TaskInstanceRepository
+	attemptRepository  TaskAttemptRepository
+	cronParser         cron.Parser
+}
+
+func NewTaskService(
+	repository TaskRepository,
+	instanceRepository TaskInstanceRepository,
+	attemptRepository TaskAttemptRepository,
+) *TaskService {
 	return &TaskService{
-		repository: repository,
+		repository:         repository,
+		instanceRepository: instanceRepository,
+		attemptRepository:  attemptRepository,
 		cronParser: cron.NewParser(
-			cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow,
+			cron.Minute | cron.Hour | cron.Dom |
+				cron.Month | cron.Dow,
 		),
 	}
 }
@@ -100,6 +142,10 @@ func (s *TaskService) Create(
 	}
 	if err := validatePayload(input.TaskType, input.Payload); err != nil {
 		return nil, err
+	}
+	if input.ExecuteTime != nil {
+		executeTimeUTC := input.ExecuteTime.UTC()
+		input.ExecuteTime = &executeTimeUTC
 	}
 	task := &model.TaskDefinition{
 		UserID:               input.UserID,
@@ -258,11 +304,15 @@ func validatePayload(taskType model.TaskType, raw json.RawMessage) error {
 			if payload.Seconds < 1 || payload.Seconds > 300 {
 				return apperror.InvalidParams("sleep seconds 必须在 1 到 300 之间")
 			}
+		case "fail":
+			if strings.TrimSpace(payload.Message) == "" {
+				return apperror.InvalidParams("fail 任务必须填写 message")
+			}
 		default:
-			return apperror.InvalidParams("BUILTIN action 只支持 echo 或 sleep")
+			return apperror.InvalidParams("BUILTIN action 只支持 echo、sleep 或 fail")
 		}
 	default:
-		return apperror.InvalidParams("task_type 只支持 HTTP 或 BUILTIN")
+		return apperror.InvalidParams("task_type只支持 echo、sleep")
 	}
 	return nil
 }
@@ -291,7 +341,8 @@ func (s *TaskService) Enable(ctx context.Context, userID uint64, taskID uint64) 
 			"任务当前状态不允许启用",
 		)
 	}
-	nextRuntime, err := s.calculateNextRunTime(task, time.Now())
+	now := time.Now().UTC()
+	nextRuntime, err := s.calculateNextRunTime(task, now)
 	if err != nil {
 		return nil, err
 	}
@@ -398,5 +449,220 @@ func (s *TaskService) calculateNextRunTime(task *model.TaskDefinition, now time.
 			"任务调度类型无效，无法启用",
 		)
 	}
+
+}
+
+func (s *TaskService) Run(ctx context.Context, input RunTaskInput) (*model.TaskInstance, error) {
+	if input.UserID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+	if input.TaskID == 0 {
+		return nil, apperror.InvalidParams("任务 ID 不正确")
+	}
+	if s.instanceRepository == nil {
+		return nil, apperror.Internal(
+			errors.New("任务实例仓库未配置"),
+		)
+	}
+	task, err := s.repository.FindByIDAndUserID(ctx, input.TaskID, input.UserID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.TaskNotFound()
+		}
+		return nil, apperror.Internal(
+			fmt.Errorf("查询任务定义失败: %w", err),
+		)
+	}
+	payloadSnapshot := append([]byte(nil), task.Payload...)
+	now := time.Now().UTC()
+
+	instance := &model.TaskInstance{
+		TaskDefinitionID:     input.TaskID,
+		UserID:               input.UserID,
+		DefinitionVersion:    1,
+		TriggerType:          model.TriggerTypeManual,
+		ScheduledAt:          &now,
+		Status:               model.TaskInstanceStatusPending,
+		TimeoutSeconds:       task.TimeoutSeconds,
+		MaxRetry:             task.MaxRetry,
+		TaskType:             task.TaskType,
+		PayloadSnapshot:      payloadSnapshot,
+		RetryIntervalSeconds: task.RetryIntervalSeconds,
+	}
+	if err := s.instanceRepository.Create(ctx, instance); err != nil {
+		return nil, apperror.Internal(
+			fmt.Errorf("创建任务实例失败: %w", err),
+		)
+	}
+
+	return instance, nil
+}
+
+func (s *TaskService) ListInstance(ctx context.Context, input *ListTaskInstancesInput) (*ListTaskInstancesOutput, error) {
+	if input.UserID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+
+	if input.Page == 0 {
+		input.Page = 1
+	}
+	if input.PageSize == 0 {
+		input.PageSize = defaultTaskPageSize
+	}
+
+	if input.Page < 1 {
+		return nil, apperror.InvalidParams("page 必须大于 0")
+	}
+	if input.PageSize < 1 || input.PageSize > maxTaskPageSize {
+		return nil, apperror.InvalidParams(
+			"page_size 必须在 1 到 100 之间",
+		)
+	}
+
+	offset := (input.Page - 1) * input.PageSize
+
+	instances, num, err := s.instanceRepository.FindByUserID(ctx, input.UserID, offset, input.PageSize)
+	if err != nil {
+		return nil, apperror.Internal(
+			fmt.Errorf("查询任务实例列表失败: %w", err),
+		)
+	}
+	if instances == nil {
+		instances = make([]*model.TaskInstance, 0)
+	}
+	return &ListTaskInstancesOutput{
+		Items:    instances,
+		Page:     input.Page,
+		PageSize: input.PageSize,
+		Total:    num,
+	}, nil
+}
+
+func (s *TaskService) GetInstance(ctx context.Context, userID uint64, instanceID uint64) (*model.TaskInstance, error) {
+	if userID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+	if instanceID == 0 {
+		return nil, apperror.InvalidParams("任务实例 ID 不正确")
+	}
+	instance, err := s.instanceRepository.FindByIDAndUserID(ctx, instanceID, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.TaskInstanceNotFound()
+		}
+
+		return nil, apperror.Internal(
+			fmt.Errorf("查询任务实例详情失败: %w", err),
+		)
+	}
+	return instance, nil
+}
+
+func (s *TaskService) CancelInstance(ctx context.Context, userID uint64, instanceID uint64) (*model.TaskInstance, error) {
+	if userID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+	if instanceID == 0 {
+		return nil, apperror.InvalidParams("任务实例 ID 不正确")
+	}
+
+	instance, err := s.instanceRepository.FindByIDAndUserID(
+		ctx,
+		instanceID,
+		userID,
+	)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.TaskInstanceNotFound()
+		}
+
+		return nil, apperror.Internal(
+			fmt.Errorf("查询任务实例失败: %w", err),
+		)
+	}
+	switch instance.Status {
+
+	case model.TaskInstanceStatusPending:
+		{
+			now := time.Now().UTC()
+
+			updated, err := s.instanceRepository.CancelPending(
+				ctx,
+				instanceID,
+				userID,
+				now,
+			)
+			if err != nil {
+				return nil, apperror.Internal(
+					fmt.Errorf("取消任务实例失败: %w", err),
+				)
+			}
+
+			if !updated {
+				return nil, apperror.TaskStateConflict(
+					"任务实例状态已经发生变化，请刷新后重试",
+				)
+			}
+
+			instance.Status = model.TaskInstanceStatusCanceled
+			instance.FinishedAt = &now
+
+			return instance, nil
+		}
+	case model.TaskInstanceStatusRunning:
+		{
+			//通知租约回复时带上cancel字段：赋值model的CancelRequestedAt字段
+			now := time.Now().UTC()
+			suc, err := s.instanceRepository.CancelRunning(ctx, instanceID, userID, now)
+
+			if err != nil {
+				return nil, fmt.Errorf("取消任务实例失败: %w", err)
+			}
+
+			if !suc {
+				return nil, apperror.TaskStateConflict(
+					"任务实例状态已经发生变化，请刷新后重试",
+				)
+			}
+			instance.CancelRequestedAt = &now
+			return instance, nil
+		}
+	default:
+		return nil, apperror.TaskStateConflict(
+			"当前状态不允许取消任务实例",
+		)
+	}
+
+}
+func (s *TaskService) ListInstanceAttempts(ctx context.Context, userID uint64, instanceID uint64) ([]*model.TaskAttempt, error) {
+	if userID == 0 {
+		return nil, apperror.Unauthorized()
+	}
+	if instanceID == 0 {
+		return nil, apperror.InvalidParams(
+			"任务实例 ID 不正确",
+		)
+	}
+	_, err := s.instanceRepository.FindByIDAndUserID(ctx, instanceID, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.TaskInstanceNotFound()
+		}
+
+		return nil, apperror.Internal(
+			fmt.Errorf("查询任务实例失败: %w", err),
+		)
+	}
+	attempts, err := s.attemptRepository.FindByInstanceID(ctx, instanceID)
+	if err != nil {
+		return nil, apperror.Internal(
+			fmt.Errorf("查询任务执行尝试失败: %w", err),
+		)
+	}
+	if attempts == nil {
+		attempts = make([]*model.TaskAttempt, 0)
+	}
+
+	return attempts, nil
 
 }

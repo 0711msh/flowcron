@@ -3,6 +3,7 @@ bin/
 dist/
 *.exe
 *.out
+.gocache/
 
 # 运行时文件
 logs/

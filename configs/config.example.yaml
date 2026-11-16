@@ -16,12 +16,17 @@ mysql:
   database: flowcron
   charset: utf8mb4
   parse_time: true
-  location: Local
+  location: UTC
 
   # 数据库连接池配置
   max_open_connections: 20
   max_idle_connections: 10
   connection_max_lifetime_minutes: 30
+
+redis:
+  addr: 127.0.0.1:6379
+  password: ""
+  db: 0
 
 log:
   level: debug
@@ -32,3 +37,7 @@ jwt:
   secret: "flowcron-development-secret-change-me"
   issuer: "flowcron"
   expire_hours: 24
+scheduler:
+  enabled: true
+  interval_seconds: 2
+  batch_size: 50

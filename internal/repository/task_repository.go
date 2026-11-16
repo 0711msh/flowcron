@@ -55,7 +55,7 @@ func (r *TaskRepository) UpdateStatus(ctx context.Context, userID uint64, taskID
 		expectedStatus).Updates(map[string]any{
 		"status":        targetStatus,
 		"next_run_time": nextRunTime,
-		"updated_at":    time.Now(), // 不用也行
+		"updated_at":    time.Now().UTC(), // 不用也行
 	})
 	if result.Error != nil {
 		return false, fmt.Errorf("更新失败:%w", result.Error)
