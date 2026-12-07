@@ -126,6 +126,24 @@ func (h *TaskHandler) Get(c *gin.Context) {
 	response.Success(c, http.StatusOK, task)
 }
 
+func (h *TaskHandler) Delete(c *gin.Context) {
+	identity, ok := middleware.GetIdentity(c)
+	if !ok {
+		response.Error(c, h.logger, apperror.Unauthorized())
+		return
+	}
+	taskID, err := parseTaskID(c)
+	if err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	if err := h.service.Delete(c.Request.Context(), identity.UserID, taskID); err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	response.Success(c, http.StatusOK, gin.H{"deleted": true})
+}
+
 func (h *TaskHandler) Enable(c *gin.Context) {
 	taskID, err := parseTaskID(c)
 	if err != nil {

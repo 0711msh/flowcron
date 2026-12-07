@@ -1,6 +1,10 @@
 package model
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 // WorkflowDefinitionStatus 表示工作流身份当前是否还可以被使用。
 //
@@ -31,6 +35,9 @@ type WorkflowDefinition struct {
 
 	CreatedAt time.Time `gorm:"not null;index:idx_workflow_definition_user_created,priority:2" json:"created_at"`
 	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
+
+	// DeletedAt 用于逻辑删除，GORM 默认查询会自动排除已删除的工作流。
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (WorkflowDefinition) TableName() string {

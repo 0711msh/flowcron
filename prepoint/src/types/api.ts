@@ -6,7 +6,19 @@ export interface ApiResponse<T> {
 
 export interface UserProfile { id: number; username: string; created_at: string }
 
-export type TaskType = 'HTTP' | 'BUILTIN'
+export type TaskType = 'HTTP' | 'BUILTIN' | 'AGENT'
+export interface AgentPayload {
+  model_ref: string
+  instruction: string
+  query: string
+  tools: string[]
+  max_iterations: number
+}
+export interface AgentOutput {
+  text: string
+  iterations?: number
+  tool_call_count?: number
+}
 export type ScheduleType = 'ONCE' | 'CRON'
 export type TaskStatus = 'ENABLED' | 'DISABLED'
 export interface TaskDefinition {
@@ -19,6 +31,7 @@ export interface TaskDefinition {
   cron_expr: string
   execute_time?: string | null
   payload: Record<string, unknown> | string
+  output_schema?: unknown
   timeout_seconds: number
   max_retry: number
   retry_interval_seconds: number
@@ -31,6 +44,7 @@ export interface TaskDefinition {
 export interface TaskInstance {
   id: number
   task_definition_id: number
+  task_definition_name?: string | null
   user_id: number
   definition_version: number
   trigger_type: 'MANUAL' | 'SCHEDULED' | 'WORKFLOW'
@@ -107,6 +121,10 @@ export interface WorkflowDraftNode {
   name: string
   node_type?: WorkflowNodeType
   config?: WorkflowBranchConfig | Record<string, unknown> | null
+  output_schema?: unknown
+  outputSchema?: unknown
+  output_fields?: string[]
+  outputFields?: string[]
   task_definition_id?: number
   task_type_snapshot?: TaskType
   payload_snapshot?: unknown

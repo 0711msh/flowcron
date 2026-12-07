@@ -25,14 +25,21 @@ type BranchRule struct {
 }
 
 type ConditionExpr struct {
-	Path     string          `json:"path"`
+	Path     string          `json:"path"` //path存储nodeoutputcontext的前缀
 	Operator string          `json:"operator"`
 	Value    json.RawMessage `json:"value"`
 }
 
+// 输入输出上下文结构体（用来让分支节点取工作流目前可以取的数据）
+type WorkflowRuntimeContext struct {
+	Inputs      map[string]any // workflow.input.xxx
+	NodeOutputs map[string]any // node_key.output.xxx
+	System      map[string]any // system.xxx
+}
+
 //责工作流节点推进
 
-func handeleNotTasknode(ctx context.Context, node *model.WorkflowNode, output json.RawMessage) (error, *string) {
+func handeleNotTasknode(ctx context.Context, node *model.WorkflowNode, context WorkflowRuntimeContext) (error, *string) {
 	//返回port
 
 	switch node.NodeType {
@@ -46,23 +53,29 @@ func handeleNotTasknode(ctx context.Context, node *model.WorkflowNode, output js
 		if err != nil {
 			return fmt.Errorf("解析分支节点配置失败: %w", err), nil
 		}
-		//进行条件的判断
-		var outputData map[string]any
-		err = json.Unmarshal(output, &outputData)
-		if err != nil {
-			return fmt.Errorf("解析输出数据失败: %w", err), nil
-		}
+
 		for _, rule := range branchConfig.Rules {
-			matcherd, err := matchCondition(rule.Condition, outputData) //做匹配与判断
-			if err != nil {
-				return fmt.Errorf("匹配条件失败: %w", err), nil
-			}
-			if matcherd {
-				return nil, &rule.Port
+			//此时应该是每个contition都满足才行，如果有一个不满足就返回elseport
+			//进行条件的判断-先判断一下path的第一位：用来确定是在context的哪个map里匹配
+			pathParts := strings.SplitN(rule.Condition.Path, ".", 2)
+			switch pathParts[0] {
+			case "workflow":
+				//todo
+			case "system":
+				//todo
+			default: //是node节点的output
+				suc, err := matchCondition(rule.Condition, context.NodeOutputs)
+				if err != nil {
+					return fmt.Errorf("判断出错:%w", err), nil
+				}
+				if !suc {
+					return nil, &branchConfig.ElsePort
+				}
+
 			}
 
 		}
-		return nil, &branchConfig.ElsePort
+		return nil, &branchConfig.Rules[0].Port //目前暂且认为只有ifelse两个分支
 
 	case model.WorkflowNodeTypeLoop:
 		//TODO: 节点是循环节点
@@ -135,16 +148,9 @@ func lookupConditionPath(data map[string]any, path string) (any, bool) {
 	if path == "" {
 		return nil, false
 	}
-	var current any = data
-	for _, part := range strings.Split(path, ".") {
-		object, ok := current.(map[string]any)
-		if !ok || part == "" {
-			return nil, false
-		}
-		current, ok = object[part]
-		if !ok {
-			return nil, false
-		}
+	current := data[path]
+	if current == nil {
+		return nil, false
 	}
 	return current, true
 }
@@ -489,4 +495,68 @@ func SetSKip(ctx context.Context, node *model.WorkflowNode, port string, tx *gor
 		}
 	}
 	return nil
+}
+
+// 分支需要传入判断上下文，该方法用来构造 当前先只把output输入进去
+func BuildWorkflowRuntimeContext(ctx context.Context, tx *gorm.DB, workflowInstanceID uint64) (*WorkflowRuntimeContext, error) {
+	var nodes []*model.WorkflowNodeInstance
+
+	err := tx.WithContext(ctx).
+		Select("node_key", "output").
+		Where(
+			"workflow_instance_id = ? AND status = ?",
+			workflowInstanceID,
+			model.WorkflowNodeInstanceStatusSuccess,
+		).
+		Find(&nodes).Error
+	if err != nil {
+		return nil, fmt.Errorf("查询已成功节点输出失败: %w", err)
+	}
+	//遍历nodes找到success的并将其output输入进去
+	nodeoutputs := make(map[string]any)
+	for _, node := range nodes {
+		var value any //用来解析json
+		_ = json.Unmarshal(node.Output, &value)
+		prefix := node.NodeKey + ".output"
+		flattenJSON(nodeoutputs, prefix, value)
+
+	}
+	context := &WorkflowRuntimeContext{
+		NodeOutputs: nodeoutputs,
+	}
+	return context, nil
+
+}
+
+// 拆解json为xxx.xxx.xxx:xxx这种map
+func flattenJSON(
+	target map[string]any, //最终保存结果的map
+	prefix string, //路径前缀，随着递归改变
+	value any,
+) {
+	switch current := value.(type) {
+	case map[string]any:
+		// 保存当前对象本身，支持读取 query_order.output.customer
+		target[prefix] = current
+
+		for key, child := range current {
+			childPrefix := prefix + "." + key
+			flattenJSON(target, childPrefix, child)
+		}
+
+	case []any:
+		// 保存数组本身
+		target[prefix] = current
+
+		// 同时支持通过下标访问数组元素：
+		// items.0、items.1
+		for index, child := range current {
+			childPrefix := fmt.Sprintf("%s.%d", prefix, index)
+			flattenJSON(target, childPrefix, child)
+		}
+
+	default:
+		// string、float64、bool、nil 等基本类型
+		target[prefix] = current
+	}
 }

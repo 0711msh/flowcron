@@ -10,6 +10,9 @@ import (
 	"go.uber.org/zap"
 )
 
+//Server 中的“执行超时失联清理员”
+// ——Worker 没有正常续租、也没有汇报结果时，它负责把任务从一直 RUNNING 的状态里解救出来。
+
 //run方法在主线中被调用，用于周期性的检查租约过期的attempt并进行处理
 
 type Attemptrepository interface {

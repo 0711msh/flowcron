@@ -66,3 +66,29 @@ func (r *WorkflowDefinitionRepository) FindByUserID(
 	}
 	return definitions, total, nil
 }
+
+// DeleteDefinition 逻辑删除工作流定义及其全部版本，历史运行记录保持不变。
+func (r *WorkflowDefinitionRepository) DeleteDefinition(ctx context.Context, definitionID uint64, userID uint64) (bool, error) {
+	if r.db == nil {
+		return false, fmt.Errorf("工作流定义数据库未配置")
+	}
+	var deleted bool
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("id = ? AND user_id = ?", definitionID, userID).Delete(&model.WorkflowDefinition{})
+		if result.Error != nil {
+			return fmt.Errorf("逻辑删除工作流定义失败: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return nil
+		}
+		deleted = true
+		if err := tx.Where("workflow_definition_id = ?", definitionID).Delete(&model.WorkflowVersion{}).Error; err != nil {
+			return fmt.Errorf("逻辑删除工作流版本失败: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return deleted, nil
+}

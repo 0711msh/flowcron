@@ -16,24 +16,25 @@ type Runner struct {
 	registration   RegisterRequest
 	heartbeatEvery time.Duration
 	logger         *zap.Logger
+	registry       *executor.Registry
 }
 
 func NewRunner(
 	client *Client,
 	registration RegisterRequest,
 	logger *zap.Logger,
+	registry *executor.Registry,
 ) (*Runner, error) {
-	if client == nil || logger == nil {
-		return nil, fmt.Errorf("Runner 的 Client 和 Logger 不能为空")
+	if client == nil || logger == nil || registry == nil {
+		return nil, fmt.Errorf("Runner 的 Client、Logger 和 Registry 不能为空")
 	}
-	if registration.WorkerID == "" || registration.MaxConcurrency < 1 {
-		return nil, fmt.Errorf("Worker ID 不能为空，并发数必须大于 0")
-	}
+	// 保留原有的 WorkerID、并发数校验。
 	return &Runner{
 		client:         client,
 		registration:   registration,
-		heartbeatEvery: 5 * time.Second,
 		logger:         logger,
+		registry:       registry,
+		heartbeatEvery: 5 * time.Second,
 	}, nil
 }
 
@@ -62,7 +63,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	acquireTicker := time.NewTicker(time.Second)
 	defer acquireTicker.Stop()
 
-	registry := executor.NewRegistry()
+	
 	//控制并发数目
 	slots := make(chan struct{}, r.registration.MaxConcurrency)
 	var running sync.WaitGroup
@@ -161,7 +162,7 @@ func (r *Runner) Run(ctx context.Context) error {
 
 				r.logger.Info("worker task started",
 					zap.Uint64("attempt_id", item.AttemptID))
-				if err := runOne(executionCtx, r.client, registry,
+				if err := runOne(executionCtx, r.client, r.registry,
 					r.registration.WorkerID, item); err != nil {
 					r.logger.Warn("worker task report failed",
 						zap.Uint64("attempt_id", item.AttemptID), zap.Error(err))

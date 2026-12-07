@@ -21,12 +21,14 @@ type WorkflowVersionService interface {
 	PublishVersion(ctx context.Context, input *service.PublishVersionInput) error
 	RunVersion(ctx context.Context, input *service.RunVersionInput) error
 	SaveDraftVersion(ctx context.Context, input *service.SaveDraftVersionInput) error
+	DeleteVersion(ctx context.Context, input *service.DeleteVersionInput) error
 }
 
 type WorkflowDefinitionService interface {
 	CreateDefinition(ctx context.Context, input *service.CreateDefinitionInput) (*model.WorkflowDefinition, error)
 	List(ctx context.Context, input service.ListDefinitionsInput) (*service.ListDefinitionsOutput, error)
 	FindDefinitionByIDAndUserID(ctx context.Context, input *service.FindDefinitionByIDAndUserIDInput) (*model.WorkflowDefinition, error)
+	DeleteDefinition(ctx context.Context, input *service.FindDefinitionByIDAndUserIDInput) error
 }
 
 type WorkflowHandler struct {
@@ -112,6 +114,7 @@ func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 }
 
 // GetVersionGraph 查询版本信息及其节点、边，供前端恢复画布。
+
 func (h *WorkflowHandler) GetVersionGraph(c *gin.Context) {
 	identity, ok := middleware.GetIdentity(c)
 	if !ok {
@@ -214,6 +217,56 @@ func (h *WorkflowHandler) GetDefinition(c *gin.Context) {
 		return
 	}
 	response.Success(c, http.StatusOK, definition)
+}
+
+// DeleteDefinition 逻辑删除工作流定义及其版本。
+func (h *WorkflowHandler) DeleteDefinition(c *gin.Context) {
+	identity, ok := middleware.GetIdentity(c)
+	if !ok {
+		response.Error(c, h.logger, apperror.Unauthorized())
+		return
+	}
+	workflowID, err := strconv.ParseUint(c.Param("workflow_id"), 10, 64)
+	if err != nil || workflowID == 0 {
+		response.Error(c, h.logger, apperror.InvalidParams("工作流 ID 不正确"))
+		return
+	}
+	if err := h.workflowDefinitionService.DeleteDefinition(c.Request.Context(), &service.FindDefinitionByIDAndUserIDInput{
+		DefinitionID: workflowID,
+		UserID:       identity.UserID,
+	}); err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	response.Success(c, http.StatusOK, gin.H{"deleted": true})
+}
+
+// DeleteVersion 逻辑删除工作流版本。
+func (h *WorkflowHandler) DeleteVersion(c *gin.Context) {
+	identity, ok := middleware.GetIdentity(c)
+	if !ok {
+		response.Error(c, h.logger, apperror.Unauthorized())
+		return
+	}
+	workflowID, err := strconv.ParseUint(c.Param("workflow_id"), 10, 64)
+	if err != nil || workflowID == 0 {
+		response.Error(c, h.logger, apperror.InvalidParams("工作流 ID 不正确"))
+		return
+	}
+	versionID, err := strconv.ParseUint(c.Param("version_id"), 10, 64)
+	if err != nil || versionID == 0 {
+		response.Error(c, h.logger, apperror.InvalidParams("工作流版本 ID 不正确"))
+		return
+	}
+	if err := h.workflowVersionService.DeleteVersion(c.Request.Context(), &service.DeleteVersionInput{
+		WorkflowDefinitionID: workflowID,
+		VersionID:            versionID,
+		UserID:               identity.UserID,
+	}); err != nil {
+		response.Error(c, h.logger, err)
+		return
+	}
+	response.Success(c, http.StatusOK, gin.H{"deleted": true})
 }
 
 func (h *WorkflowHandler) PublishVersion(c *gin.Context) {

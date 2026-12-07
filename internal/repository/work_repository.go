@@ -500,8 +500,10 @@ func (r *WorkRepository) CompleteSuccess(ctx context.Context, input *CompleteSuc
 		for _, node := range continuenodes {
 			//这里需要判断一下后继节点是否为tasknode，如果不是，需要额外的执行逻辑
 			if node.NodeType != model.WorkflowNodeTypeTask {
+				//创建数据上下文
+				context, err := BuildWorkflowRuntimeContext(ctx, tx, workflowinstance.ID)
 				//调用函数处理
-				err, port := handeleNotTasknode(ctx, node, input.Result)
+				err, port := handeleNotTasknode(ctx, node, *context)
 				if err != nil {
 					return fmt.Errorf("处理非任务节点失败: %w", err)
 				}

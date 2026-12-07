@@ -9,6 +9,7 @@ export const taskApi = {
   list: (page = 1, pageSize = 20) => unwrap<Paged<TaskDefinition>>(api.get('/api/v1/tasks', { params: { page, page_size: pageSize } })),
   get: (id: number) => unwrap<TaskDefinition>(api.get(`/api/v1/tasks/${id}`)),
   create: (input: TaskInput) => unwrap<TaskDefinition>(api.post('/api/v1/tasks', input)),
+  remove: (id: number) => unwrap<{ deleted: boolean }>(api.delete(`/api/v1/tasks/${id}`)),
   enable: (id: number) => unwrap<TaskDefinition>(api.post(`/api/v1/tasks/${id}/enable`)),
   disable: (id: number) => unwrap<TaskDefinition>(api.post(`/api/v1/tasks/${id}/disable`)),
   run: (id: number) => unwrap<TaskInstance>(api.post(`/api/v1/tasks/${id}/run`)),

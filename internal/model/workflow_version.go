@@ -1,6 +1,10 @@
 package model
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 // WorkflowVersionStatus 表示工作流版本所处的生命周期阶段。
 type WorkflowVersionStatus string
@@ -28,6 +32,9 @@ type WorkflowVersion struct {
 	PublishedAt *time.Time            `json:"published_at"`
 	CreatedAt   time.Time             `gorm:"not null" json:"created_at"`
 	UpdatedAt   time.Time             `gorm:"not null" json:"updated_at"`
+
+	// DeletedAt 用于逻辑删除，GORM 默认查询会自动排除已删除的版本。
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (WorkflowVersion) TableName() string {

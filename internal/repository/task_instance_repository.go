@@ -28,7 +28,12 @@ func (r *TaskInstanceRepository) Create(ctx context.Context, instance *model.Tas
 
 func (r *TaskInstanceRepository) FindByIDAndUserID(ctx context.Context, instanceID uint64, userID uint64) (*model.TaskInstance, error) {
 	var instance model.TaskInstance
-	if err := r.db.WithContext(ctx).Where("id=? and user_id=?", instanceID, userID).First(&instance).Error; err != nil {
+	if err := r.db.WithContext(ctx).
+		Model(&model.TaskInstance{}).
+		Select("task_instances.*, task_definitions.name AS task_definition_name").
+		Joins("LEFT JOIN task_definitions ON task_definitions.id = task_instances.task_definition_id").
+		Where("task_instances.id = ? AND task_instances.user_id = ?", instanceID, userID).
+		First(&instance).Error; err != nil {
 		return nil, fmt.Errorf("查询任务实例失败: %w", err)
 	}
 	return &instance, nil
@@ -38,7 +43,11 @@ func (r *TaskInstanceRepository) FindByUserID(ctx context.Context, userID uint64
 	var instances []*model.TaskInstance
 	var total int64
 
-	query := r.db.WithContext(ctx).Model(&model.TaskInstance{}).Where("user_id=?", userID)
+	query := r.db.WithContext(ctx).
+		Model(&model.TaskInstance{}).
+		Select("task_instances.*, task_definitions.name AS task_definition_name").
+		Joins("LEFT JOIN task_definitions ON task_definitions.id = task_instances.task_definition_id").
+		Where("task_instances.user_id = ?", userID)
 
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("查询任务实例总数失败: %w", err)

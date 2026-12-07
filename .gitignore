@@ -4,6 +4,12 @@ dist/
 *.exe
 *.out
 .gocache/
+/.gocache-local/
+/.gomodcache-local/
+
+# 本地开发教程与进度记录，不上传仓库。
+/docs/
+/已完成工作.md
 
 # 运行时文件
 logs/
@@ -11,6 +17,9 @@ tmp/
 
 # 本地配置
 configs/config.local.yaml
+# Agent 本地模型配置，可能包含 API 密钥，禁止提交。
+/configs/agent.local.xml
+/configs/agent.local.yaml
 .env
 
 # IDE

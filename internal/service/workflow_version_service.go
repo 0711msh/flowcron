@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -30,6 +32,7 @@ type workflowVersionRepository interface {
 		definitionID uint64,
 	) (*model.WorkflowVersion, error)
 	FindByDefinitionID(ctx context.Context, definitionID uint64, offset int, limit int) ([]*model.WorkflowVersion, int64, error)
+	DeleteVersion(ctx context.Context, versionID uint64, definitionID uint64) (bool, error)
 
 	CreateNewVersion(
 		ctx context.Context,
@@ -72,6 +75,7 @@ type WorkflowVersionService struct {
 	nodeRepository       workflowNodeRepository
 	edgeRepository       workflowEdgeRepository
 	runRepository        workflowRunRepository
+	redisClient          *redis.Client
 }
 
 func NewWorkflowVersionService(
@@ -80,6 +84,7 @@ func NewWorkflowVersionService(
 	nodeRepository workflowNodeRepository,
 	edgeRepository workflowEdgeRepository,
 	runRepository workflowRunRepository,
+	redisClient *redis.Client,
 ) *WorkflowVersionService {
 	return &WorkflowVersionService{
 		repository:           repository,
@@ -87,6 +92,7 @@ func NewWorkflowVersionService(
 		nodeRepository:       nodeRepository,
 		edgeRepository:       edgeRepository,
 		runRepository:        runRepository,
+		redisClient:          redisClient,
 	}
 }
 
@@ -129,6 +135,13 @@ type WorkflowVersionGraph struct {
 	Edges   []*model.WorkflowEdge  `json:"edges"`
 }
 
+// publishedGraphCache 只缓存发布版本的节点和边。
+// 版本状态和用户归属每次仍从 MySQL 查询，避免缓存旧的元信息绕过权限校验。
+type publishedGraphCache struct {
+	Nodes []*model.WorkflowNode `json:"nodes"`
+	Edges []*model.WorkflowEdge `json:"edges"`
+}
+
 const (
 	defaultWorkflowVersionPageSize = 20
 	maxWorkflowVersionPageSize     = 100
@@ -153,6 +166,14 @@ type SaveDraftVersionInput struct {
 	Nodes                []*model.WorkflowNode
 	Edges                []*model.WorkflowEdge
 }
+
+type DeleteVersionInput struct {
+	WorkflowDefinitionID uint64
+	VersionID            uint64
+	UserID               uint64
+}
+
+const publishedGraphKeyPref = "flowcron:workflow:published-graph:"
 
 // 方法===============================
 func (s *WorkflowVersionService) CreateNewVersion(ctx context.Context, input *CreateNewVersionInput) (*model.WorkflowVersion, error) {
@@ -204,6 +225,42 @@ func (s *WorkflowVersionService) CreateNewVersion(ctx context.Context, input *Cr
 	}
 	return createdVersion, nil
 
+}
+
+// DeleteVersion 逻辑删除一个工作流版本，保留节点、边和历史运行记录。
+func (s *WorkflowVersionService) DeleteVersion(ctx context.Context, input *DeleteVersionInput) error {
+	if input == nil {
+		return apperror.InvalidParams("删除工作流版本输入不能为空")
+	}
+	if input.UserID == 0 {
+		return apperror.Unauthorized()
+	}
+	if input.WorkflowDefinitionID == 0 || input.VersionID == 0 {
+		return apperror.InvalidParams("工作流定义 ID 或版本 ID 不正确")
+	}
+	if s.definitionRepository == nil || s.repository == nil {
+		return apperror.Internal(errors.New("工作流版本服务仓库未配置"))
+	}
+	if _, err := s.definitionRepository.FindDefinitionByIDAndUserID(ctx, input.WorkflowDefinitionID, input.UserID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperror.WorkflowDefinitionNotFound()
+		}
+		return apperror.Internal(fmt.Errorf("查询工作流定义失败: %w", err))
+	}
+	if _, err := s.repository.FindVersionByIDAndDefinitionID(ctx, input.VersionID, input.WorkflowDefinitionID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperror.WorkflowVersionNotFound()
+		}
+		return apperror.Internal(fmt.Errorf("查询工作流版本失败: %w", err))
+	}
+	deleted, err := s.repository.DeleteVersion(ctx, input.VersionID, input.WorkflowDefinitionID)
+	if err != nil {
+		return apperror.Internal(fmt.Errorf("删除工作流版本失败: %w", err))
+	}
+	if !deleted {
+		return apperror.WorkflowVersionNotFound()
+	}
+	return nil
 }
 
 func (s *WorkflowVersionService) FindVersionByID(
@@ -300,6 +357,7 @@ func (s *WorkflowVersionService) ListVersions(ctx context.Context, input *ListVe
 }
 
 // GetVersionGraph 查询某个版本的元信息、节点和边，供前端恢复画布。
+// 11/17 此部分接入redis。redis缓存已经publish的图信息便于快速恢复(只针对publish的图)
 func (s *WorkflowVersionService) GetVersionGraph(ctx context.Context, input *GetVersionGraphInput) (*WorkflowVersionGraph, error) {
 	if input == nil {
 		return nil, apperror.InvalidParams("查询工作流版本图输入不能为空")
@@ -310,7 +368,7 @@ func (s *WorkflowVersionService) GetVersionGraph(ctx context.Context, input *Get
 	if input.WorkflowDefinitionID == 0 || input.VersionID == 0 {
 		return nil, apperror.InvalidParams("工作流定义 ID 或版本 ID 不正确")
 	}
-
+	// 必须先从 MySQL 校验用户归属和版本状态，不能让 Redis 命中绕过数据隔离。
 	version, err := s.FindVersionByID(ctx, &FindVersionByIDInput{
 		WorkflowDefinitionID: input.WorkflowDefinitionID,
 		VersionID:            input.VersionID,
@@ -319,6 +377,25 @@ func (s *WorkflowVersionService) GetVersionGraph(ctx context.Context, input *Get
 	if err != nil {
 		return nil, err
 	}
+
+	// 草稿仍可能被保存修改，因此不读写发布图缓存。
+	usePublishedCache := version.Status == model.WorkflowVersionStatusPublished
+	key := publishedGraphKeyPref + strconv.FormatUint(input.VersionID, 10)
+	if usePublishedCache && s.redisClient != nil {
+		cached, cacheErr := s.redisClient.Get(ctx, key).Result()
+		if cacheErr == nil && cached != "" {
+			var cachedGraph publishedGraphCache
+			if err := json.Unmarshal([]byte(cached), &cachedGraph); err == nil {
+				return &WorkflowVersionGraph{
+					Version: version,
+					Nodes:   cachedGraph.Nodes,
+					Edges:   cachedGraph.Edges,
+				}, nil
+			}
+			// 缓存不存在、读取失败或 JSON 损坏时，统一回源 MySQL。
+		}
+	}
+
 	if s.nodeRepository == nil || s.edgeRepository == nil {
 		return nil, apperror.Internal(errors.New("工作流图仓库未配置"))
 	}
@@ -337,7 +414,16 @@ func (s *WorkflowVersionService) GetVersionGraph(ctx context.Context, input *Get
 	if edges == nil {
 		edges = make([]*model.WorkflowEdge, 0)
 	}
-	return &WorkflowVersionGraph{Version: version, Nodes: nodes, Edges: edges}, nil
+	graph := &WorkflowVersionGraph{Version: version, Nodes: nodes, Edges: edges}
+
+	// 只有已发布版本才回填缓存；Redis 写入失败不影响 MySQL 查询结果返回。
+	if usePublishedCache && s.redisClient != nil {
+		cacheValue, marshalErr := json.Marshal(&publishedGraphCache{Nodes: nodes, Edges: edges})
+		if marshalErr == nil {
+			_ = s.redisClient.Set(ctx, key, cacheValue, time.Hour).Err()
+		}
+	}
+	return graph, nil
 }
 
 // 发布version
@@ -519,15 +605,36 @@ func (s *WorkflowVersionService) RunVersion(ctx context.Context, input *RunVersi
 	//运行时，即刻创建workflowinstance，为工作流全部的node创建nodeinstance，找到入度为0的节点，为其创建taskinstance，设置执行时间为即刻，并且将这些节点的status设置为running，taskinstance的status设置为pending，等待调度器去执行
 	//在一个attempt执行上报后，同步反馈nodeinstance，将完成的节点设置为success，并再次修改相应的入度，重复上述工作（此部分逻辑在report部分完成）
 	//——————————————————————————————————————————————————
-	//首先校验输入：包括合法性校验以及归属校验、
-
+	if input == nil {
+		return apperror.InvalidParams("运行工作流版本输入不能为空")
+	}
+	if input.UserID == 0 {
+		return apperror.Unauthorized()
+	}
+	if input.WorkflowDefinitionID == 0 || input.VersionID == 0 {
+		return apperror.InvalidParams("工作流定义 ID 或版本 ID 不正确")
+	}
+	version, err := s.FindVersionByID(ctx, &FindVersionByIDInput{
+		WorkflowDefinitionID: input.WorkflowDefinitionID,
+		VersionID:            input.VersionID,
+		UserID:               input.UserID,
+	})
+	if err != nil {
+		return err
+	}
+	if version.Status != model.WorkflowVersionStatusPublished {
+		return apperror.TaskStateConflict("只有已发布的工作流版本可以运行")
+	}
+	if s.runRepository == nil {
+		return apperror.Internal(errors.New("工作流运行仓库未配置"))
+	}
 	//剩余部分需要在repository的事务中完成
 	runinput := &repository.RunInput{
 		UserID:               input.UserID,
 		WorkflowDefinitionID: input.WorkflowDefinitionID,
 		WorkflowVersionID:    input.VersionID,
 	}
-	err := s.runRepository.RunVersion(ctx, runinput)
+	err = s.runRepository.RunVersion(ctx, runinput)
 
 	if err != nil {
 		return apperror.Internal(fmt.Errorf("运行工作流版本失败: %w", err))

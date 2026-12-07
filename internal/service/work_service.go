@@ -190,7 +190,7 @@ func (s *WorkerService) Register(
 	// 4. 检查支持的任务类型
 	for _, taskType := range input.SupportedTaskTypes {
 		switch taskType {
-		case model.TaskTypeHTTP, model.TaskTypeBuiltin:
+		case model.TaskTypeHTTP, model.TaskTypeBuiltin, model.TaskTypeAgent:
 			// 合法
 		default:
 			return nil, apperror.InvalidParams("存在不支持的任务类型")

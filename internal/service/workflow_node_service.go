@@ -130,10 +130,12 @@ func (s *nodeService) CreateNode(ctx context.Context, input *CreateNodeInput) (*
 		TaskDefinitionID:     input.TaskDefinitionID,
 		TaskTypeSnapshot:     task.TaskType,
 		PayloadSnapshot:      task.Payload,
+		OutputSchema:         task.OutputSchema,
 		TimeoutSeconds:       task.TimeoutSeconds,
 		RetryIntervalSeconds: task.RetryIntervalSeconds,
 		MaxRetry:             task.MaxRetry,
 		NodeKey:              nodeKey,
+		NodeType:             model.WorkflowNodeTypeTask,
 	}
 
 	//调用repo方法返回结果

@@ -18,6 +18,7 @@ import (
 	"Flowcron/internal/config"
 	"Flowcron/internal/database"
 	"Flowcron/internal/logger"
+	"Flowcron/internal/ratelimit"
 	"Flowcron/internal/reaper"
 	"Flowcron/internal/repository"
 	"Flowcron/internal/scheduler"
@@ -127,7 +128,14 @@ func main() {
 	workflowEdgeRepository := repository.NewEdgeRepository(db)
 	workflowRunRepository := repository.NewWorkflowRunRepository(db)
 
-	workflowVersionService := service.NewWorkflowVersionService(workflowVersionRepository, workflowDefinitionRepository, workflowNodeRepository, workflowEdgeRepository, workflowRunRepository)
+	workflowVersionService := service.NewWorkflowVersionService(
+		workflowVersionRepository,
+		workflowDefinitionRepository,
+		workflowNodeRepository,
+		workflowEdgeRepository,
+		workflowRunRepository,
+		redisClient,
+	)
 	workflowDefinitionService := service.NewWorkflowDefinitionService(workflowDefinitionRepository)
 	workflowHandler := handler.NewWorkflowHandler(workflowDefinitionService, workflowVersionService, logger)
 	//租约检查reaper
@@ -135,7 +143,17 @@ func main() {
 	taskHandler := handler.NewTaskHandler(taskService, logger)
 	// 创建并配置 Gin 路由。
 	jwtAuthMiddleware := middleware.RequireAuth(tokenManager, logger)
-	router := api.NewRouter(logger, sqlDB, authHandler, jwtAuthMiddleware, taskHandler, workHandler, workflowHandler)
+	rateLimiter := ratelimit.New(redisClient)
+	router := api.NewRouter(
+		logger,
+		sqlDB,
+		authHandler,
+		jwtAuthMiddleware,
+		taskHandler,
+		workHandler,
+		workflowHandler,
+		rateLimiter,
+	)
 	//=====================================================================================================================
 	// 创建标准 HTTP Server。
 	server := &http.Server{

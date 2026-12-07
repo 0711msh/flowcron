@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // TaskType 表示任务执行方式。
@@ -12,6 +13,7 @@ type TaskType string
 const (
 	TaskTypeHTTP    TaskType = "HTTP"
 	TaskTypeBuiltin TaskType = "BUILTIN"
+	TaskTypeAgent TaskType = "AGENT"
 )
 
 // ScheduleType 表示任务调度方式。
@@ -56,6 +58,10 @@ type TaskDefinition struct {
 	// Payload 保存不同任务类型的执行参数。
 	Payload datatypes.JSON `gorm:"type:json;not null" json:"payload"`
 
+	// OutputSchema 描述任务成功执行后可能返回的 JSON 字段和类型。
+	// 它是编辑工作流时提供变量选择的结构定义，不是某次执行的真实结果。
+	OutputSchema datatypes.JSON `gorm:"type:json" json:"output_schema"`
+
 	TimeoutSeconds int `gorm:"not null;default:60" json:"timeout_seconds"`
 
 	MaxRetry int `gorm:"not null;default:0" json:"max_retry"`
@@ -72,6 +78,9 @@ type TaskDefinition struct {
 	CreatedAt time.Time `gorm:"not null;index:idx_task_user_created,priority:2" json:"created_at"`
 
 	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
+
+	// DeletedAt 用于逻辑删除。GORM 默认查询会自动排除已删除的任务。
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // TableName 显式指定数据库表名。

@@ -3,6 +3,7 @@ package api
 import (
 	"Flowcron/internal/api/handler"
 	"Flowcron/internal/api/middleware"
+	"Flowcron/internal/ratelimit"
 	"context"
 
 	"net/http"
@@ -16,7 +17,7 @@ type DatabasePinger interface {
 	PingContext(ctx context.Context) error
 }
 
-func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler, authMiddleware gin.HandlerFunc, taskHandler *handler.TaskHandler, workerHandler *handler.WorkerHandler, workflowHandler *handler.WorkflowHandler) *gin.Engine {
+func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler.AuthHandler, authMiddleware gin.HandlerFunc, taskHandler *handler.TaskHandler, workerHandler *handler.WorkerHandler, workflowHandler *handler.WorkflowHandler, ratelimiter *ratelimit.Limiter) *gin.Engine {
 	router := gin.New()
 	router.Use(middleware.RequestLogger(logger))
 	router.Use(gin.Logger())
@@ -72,6 +73,7 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 	if authHandler != nil {
 		//公开接口
 		authGroup := apiV1.Group("/auth")
+		authGroup.Use(middleware.Ratelimit(ratelimiter, "auth", nil, logger))
 		{
 			authGroup.POST("/register", authHandler.Register)
 			authGroup.POST("/login", authHandler.Login)
@@ -108,6 +110,7 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 				taskGroup.POST("", taskHandler.Create)
 				taskGroup.GET("", taskHandler.List)
 				taskGroup.GET("/:id", taskHandler.Get)
+				taskGroup.DELETE("/:id", taskHandler.Delete)
 				taskGroup.POST("/:id/enable", taskHandler.Enable)
 				taskGroup.POST("/:id/disable", taskHandler.Disable)
 				taskGroup.POST("/:id/run", taskHandler.Run)
@@ -129,9 +132,11 @@ func NewRouter(logger *zap.Logger, dbPinger DatabasePinger, authHandler *handler
 				workflowGroup.POST("", workflowHandler.CreateDefinition)
 				workflowGroup.GET("", workflowHandler.ListDefinitions)
 				workflowGroup.GET("/:workflow_id", workflowHandler.GetDefinition)
+				workflowGroup.DELETE("/:workflow_id", workflowHandler.DeleteDefinition)
 				workflowGroup.POST("/:workflow_id/versions", workflowHandler.CreateVersion)
 				workflowGroup.GET("/:workflow_id/versions", workflowHandler.ListVersions)
 				workflowGroup.GET("/:workflow_id/versions/:version_id", workflowHandler.GetVersionGraph)
+				workflowGroup.DELETE("/:workflow_id/versions/:version_id", workflowHandler.DeleteVersion)
 				workflowGroup.POST("/:workflow_id/versions/:version_id/publish", workflowHandler.PublishVersion)
 				workflowGroup.POST("/:workflow_id/versions/:version_id/run", workflowHandler.RunVersion)
 				workflowGroup.PUT("/:workflow_id/versions/:version_id/draft", workflowHandler.SaveDraftVersion)

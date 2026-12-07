@@ -59,8 +59,10 @@ func (r *WorkflowVersionRepository) FindLatestVersionNo(
 	}
 
 	var latestVersionNo int
+	// 版本号即使在版本逻辑删除后也不能复用，因为唯一索引仍保留历史行。
 	err := r.db.WithContext(ctx).
 		Model(&model.WorkflowVersion{}).
+		Unscoped().
 		Where("workflow_definition_id = ?", definitionID).
 		Select("COALESCE(MAX(version_no), 0)").
 		Scan(&latestVersionNo).Error
@@ -120,6 +122,20 @@ func (r *WorkflowVersionRepository) FindByDefinitionID(
 	return versions, total, nil
 }
 
+// DeleteVersion 逻辑删除指定工作流下的版本，版本节点、边和历史运行记录保留。
+func (r *WorkflowVersionRepository) DeleteVersion(ctx context.Context, versionID uint64, definitionID uint64) (bool, error) {
+	if r.db == nil {
+		return false, fmt.Errorf("工作流版本数据库未配置")
+	}
+	result := r.db.WithContext(ctx).
+		Where("id = ? AND workflow_definition_id = ?", versionID, definitionID).
+		Delete(&model.WorkflowVersion{})
+	if result.Error != nil {
+		return false, fmt.Errorf("逻辑删除工作流版本失败: %w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
 func (r *WorkflowVersionRepository) UpdateVersionStatus(
 	ctx context.Context,
 	versionID uint64,
@@ -175,6 +191,25 @@ func (r *WorkflowVersionRepository) SaveDraftVersion(
 			}
 			now := time.Now().UTC()
 			for _, node := range input.Nodes {
+				if node == nil {
+					return fmt.Errorf("工作流节点不能为空")
+				}
+				// TASK 节点的输出结构必须以任务定义为准，不能信任前端随请求提交的副本。
+				// 这样用户修改请求体中的 output_schema 也不会污染工作流版本。
+				if node.NodeType == model.WorkflowNodeTypeTask {
+					if node.TaskDefinitionID == 0 {
+						return fmt.Errorf("任务节点 %s 缺少任务定义 ID", node.NodeKey)
+					}
+					var task model.TaskDefinition
+					if err := tx.Where(
+						"id = ? AND user_id = ?",
+						node.TaskDefinitionID,
+						input.UserID,
+					).First(&task).Error; err != nil {
+						return fmt.Errorf("查询任务节点 %s 的任务定义失败: %w", node.NodeKey, err)
+					}
+					node.OutputSchema = append([]byte(nil), task.OutputSchema...)
+				}
 				node.WorkflowVersionID = input.VersionID
 				node.CreatedAt = now
 				node.UpdatedAt = now

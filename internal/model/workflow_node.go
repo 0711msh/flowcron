@@ -31,6 +31,10 @@ type WorkflowNode struct {
 	NodeType WorkflowNodeType `gorm:"type:varchar(16);not null;default:'TASK'" json:"node_type"`
 	Config   datatypes.JSON   `gorm:"type:json" json:"config"` // 任务配置
 
+	// OutputSchema 是任务被加入工作流版本时冻结的输出结构快照。
+	// 编辑器据此生成 node_key.output.xxx 变量选择项。
+	OutputSchema datatypes.JSON `gorm:"type:json" json:"output_schema"`
+
 	// TaskDefinitionID 用于追溯该节点最初引用的任务定义。
 	TaskDefinitionID uint64 `gorm:"index" json:"task_definition_id"`
 

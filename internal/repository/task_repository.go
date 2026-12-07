@@ -62,3 +62,15 @@ func (r *TaskRepository) UpdateStatus(ctx context.Context, userID uint64, taskID
 	}
 	return result.RowsAffected == 1, nil
 }
+
+// Delete soft-deletes a task definition only when it is owned by the user and
+// has already been disabled. Historical task instances intentionally remain.
+func (r *TaskRepository) Delete(ctx context.Context, userID uint64, taskID uint64) (bool, error) {
+	result := r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ? AND status = ?", taskID, userID, model.TaskDefinitionStatusDisabled).
+		Delete(&model.TaskDefinition{})
+	if result.Error != nil {
+		return false, fmt.Errorf("删除任务定义失败: %w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}

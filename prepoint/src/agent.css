@@ -1,0 +1,21 @@
+/* Agent 页面沿用控制台样式；回答与指令只按纯文本展示。 */
+.task-type-icon.agent { background: #efeaff; color: #7754ca; flex-shrink: 0; }
+.agent-form-heading, .agent-form-heading > span, .attempt-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.agent-form-heading { margin: 18px 0 12px; }
+.agent-form-heading > span { justify-content: flex-start; font-size: 14px; }
+.agent-info-note { padding: 12px 14px; border: 1px solid #dcd8f3; border-radius: 8px; background: #f7f5ff; color: #635780; font-size: 12px; line-height: 1.8; margin-bottom: 16px; }
+.field-help { color: var(--muted); font-size: 11px; line-height: 1.8; margin: 7px 0 0; width: 100%; }
+.drawer-content .el-select { width: 100%; }
+.drawer-content .drawer-actions { flex-wrap: wrap; }
+.preserve-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-answer { background: #f7f5ff; border: 1px solid #e2dcf5; border-radius: 10px; padding: 18px; color: #30284a; font-size: 14px; line-height: 1.95; }
+.agent-metrics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.agent-metrics span { font-size: 11px; color: #7352af; background: #f1ecfb; padding: 5px 9px; border-radius: 5px; }
+.attempt-card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-top: 12px; }
+.attempt-heading > strong { font-size: 12px; }
+.attempt-card .error-note { margin-top: 10px; display: block; overflow-wrap: anywhere; }
+.attempt-card summary, .run-detail > details > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 10px 0; }
+.run-detail .payload-view { max-height: 400px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-config-section { margin-top: 20px; }
+.agent-config-section h3 { font-size: 13px; }
+.agent-config-section .result-box { line-height: 1.9; }

@@ -22,6 +22,7 @@ type WorkflowDefinitionRepository interface {
 		userID uint64,
 	) (*model.WorkflowDefinition, error)
 	FindByUserID(ctx context.Context, userID uint64, offset int, limit int) ([]*model.WorkflowDefinition, int64, error)
+	DeleteDefinition(ctx context.Context, definitionID uint64, userID uint64) (bool, error)
 }
 
 type WorkflowDefinitionService struct {
@@ -164,4 +165,28 @@ func (s *WorkflowDefinitionService) List(ctx context.Context, input ListDefiniti
 		definitions = make([]*model.WorkflowDefinition, 0)
 	}
 	return &ListDefinitionsOutput{Items: definitions, Page: input.Page, PageSize: input.PageSize, Total: total}, nil
+}
+
+// DeleteDefinition 逻辑删除工作流定义及其版本。
+func (s *WorkflowDefinitionService) DeleteDefinition(ctx context.Context, input *FindDefinitionByIDAndUserIDInput) error {
+	if input == nil {
+		return apperror.InvalidParams("删除工作流定义输入不能为空")
+	}
+	if input.UserID == 0 {
+		return apperror.Unauthorized()
+	}
+	if input.DefinitionID == 0 {
+		return apperror.InvalidParams("工作流定义 ID 不正确")
+	}
+	if s.workflowDefinitionRepository == nil {
+		return apperror.Internal(errors.New("工作流定义仓库未配置"))
+	}
+	deleted, err := s.workflowDefinitionRepository.DeleteDefinition(ctx, input.DefinitionID, input.UserID)
+	if err != nil {
+		return apperror.Internal(fmt.Errorf("删除工作流定义失败: %w", err))
+	}
+	if !deleted {
+		return apperror.WorkflowDefinitionNotFound()
+	}
+	return nil
 }

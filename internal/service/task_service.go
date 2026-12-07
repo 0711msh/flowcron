@@ -55,9 +55,39 @@ type ListTaskInstancesOutput struct {
 
 type TaskRepository interface {
 	Create(ctx context.Context, task *model.TaskDefinition) error
+	Delete(ctx context.Context, userID uint64, taskID uint64) (bool, error)
 	FindByIDAndUserID(ctx context.Context, taskID uint64, userID uint64) (*model.TaskDefinition, error)
 	FindByUserID(ctx context.Context, userID uint64, offset int, limit int) ([]*model.TaskDefinition, int64, error)
 	UpdateStatus(ctx context.Context, userID uint64, taskID uint64, expectedStatus model.TaskDefinitionStatus, targetStatus model.TaskDefinitionStatus, nextRunTime *time.Time) (updated bool, err error)
+}
+
+func (s *TaskService) Delete(ctx context.Context, userID uint64, taskID uint64) error {
+	if userID == 0 {
+		return apperror.Unauthorized()
+	}
+	if taskID == 0 {
+		return apperror.InvalidParams("任务 ID 不正确")
+	}
+
+	task, err := s.repository.FindByIDAndUserID(ctx, taskID, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperror.TaskNotFound()
+		}
+		return apperror.Internal(fmt.Errorf("查询待删除任务失败: %w", err))
+	}
+	if task.Status != model.TaskDefinitionStatusDisabled {
+		return apperror.TaskStateConflict("请先停用任务，再删除任务定义")
+	}
+
+	deleted, err := s.repository.Delete(ctx, userID, taskID)
+	if err != nil {
+		return apperror.Internal(fmt.Errorf("删除任务定义失败: %w", err))
+	}
+	if !deleted {
+		return apperror.TaskStateConflict("任务状态已经发生变化，请刷新后重试")
+	}
+	return nil
 }
 
 type TaskInstanceRepository interface {
@@ -161,10 +191,63 @@ func (s *TaskService) Create(
 		RetryIntervalSeconds: input.RetryIntervalSeconds,
 		Status:               model.TaskDefinitionStatusDisabled,
 	}
+	//这里主要是让前端指导返回的格式，可以给用户选择
+	switch input.TaskType {
+	case model.TaskTypeBuiltin:
+		outputSchema, err := buildBuiltinOutputSchema(input.Payload)
+		if err != nil {
+			return nil, err
+		}
+		task.OutputSchema = outputSchema
+	case model.TaskTypeAgent:
+		task.OutputSchema = buildAgentOutputSchema()
+	}
 	if err := s.repository.Create(ctx, task); err != nil {
 		return nil, apperror.Internal(fmt.Errorf("保存任务失败: %w", err))
 	}
 	return task, nil
+}
+
+// buildBuiltinOutputSchema 返回 BUILTIN 执行器的稳定输出结构。
+// 这里保存的是 JSON Schema 风格的字段定义，供工作流编辑器展示变量，
+// 不代表某一次执行的真实输出值。
+func buildBuiltinOutputSchema(raw json.RawMessage) (datatypes.JSON, error) {
+	var payload builtinPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, apperror.InvalidParams("BUILTIN payload 格式不正确")
+	}
+
+	var schema map[string]any
+	switch payload.Action {
+	case "echo":
+		schema = map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"message": map[string]any{"type": "string"},
+			},
+		}
+	case "sleep":
+		schema = map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"slept_seconds": map[string]any{"type": "number"},
+			},
+		}
+	case "fail":
+		// fail 不会产生成功结果，保留空对象 Schema 便于结构统一。
+		schema = map[string]any{
+			"type":       "object",
+			"properties": map[string]any{},
+		}
+	default:
+		return nil, apperror.InvalidParams("BUILTIN action 不支持输出结构生成")
+	}
+
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return nil, fmt.Errorf("编码 BUILTIN 输出结构失败: %w", err)
+	}
+	return datatypes.JSON(encoded), nil
 }
 
 func (s *TaskService) List(ctx context.Context, input ListTaskInput) (*ListTasksOutput, error) {
@@ -269,6 +352,8 @@ func validatePayload(taskType model.TaskType, raw json.RawMessage) error {
 		return apperror.InvalidParams("payload 必须是合法 JSON")
 	}
 	switch taskType {
+	case model.TaskTypeAgent:
+		return validateAgentPayload(raw)
 	case model.TaskTypeHTTP:
 		var payload httpPayload
 		if err := json.Unmarshal(raw, &payload); err != nil {
@@ -309,7 +394,7 @@ func validatePayload(taskType model.TaskType, raw json.RawMessage) error {
 				return apperror.InvalidParams("fail 任务必须填写 message")
 			}
 		default:
-			return apperror.InvalidParams("BUILTIN action 只支持 echo、sleep 或 fail")
+			return apperror.InvalidParams("task_type 只支持 HTTP、BUILTIN 或 AGENT")
 		}
 	default:
 		return apperror.InvalidParams("task_type只支持 echo、sleep")

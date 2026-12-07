@@ -24,7 +24,7 @@ mysql:
   connection_max_lifetime_minutes: 30
 
 redis:
-  addr: 127.0.0.1:6379
+  addr: 100.65.117.92:6379
   password: ""
   db: 0
 

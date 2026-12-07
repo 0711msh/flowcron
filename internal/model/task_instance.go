@@ -29,7 +29,10 @@ const (
 type TaskInstance struct {
 	ID               uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
 	TaskDefinitionID uint64 `gorm:"not null;index;" json:"task_definition_id"`
-	UserID           uint64 `gorm:"not null;index" json:"user_id"`
+	// TaskDefinitionName 是查询运行记录时通过关联查询得到的只读名称。
+	// 它不存储在 task_instances 表中，任务定义被删除后仍可用于展示历史记录。
+	TaskDefinitionName string `gorm:"column:task_definition_name;->" json:"task_definition_name"`
+	UserID             uint64 `gorm:"not null;index" json:"user_id"`
 	// 创建实例时保存任务定义当时的版本。
 	// 当前阶段还没有真正的 version 字段，因此先使用 1。
 	DefinitionVersion int                `gorm:"not null;default:1" json:"definition_version"`
